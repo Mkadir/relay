@@ -54,6 +54,9 @@ export type Health = {
 };
 export type Gap = { id: number; scope: string; from_pts: number | null; to_pts: number | null; started_at: string; reason: string; recovered: number };
 
+export type TelegramSettings = { api_id: number | null; api_hash_hint: string | null; source: 'panel' | 'env' | null };
+export type Settings = { telegram: TelegramSettings };
+
 export async function request<T>(key: string, path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch('/api' + path, {
     ...options,

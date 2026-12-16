@@ -134,6 +134,9 @@ class Store:
                 at TEXT DEFAULT CURRENT_TIMESTAMP
             );
             CREATE INDEX IF NOT EXISTS bot_events_by_bot ON bot_events(bot_id, id);
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
         """)
         with self.db:
             self.add_column("bots", "telegram_id", "TEXT")

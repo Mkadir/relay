@@ -40,7 +40,7 @@ class Listeners:
         if bot_id in self.tasks:
             return
         if not self.api_id or not self.api_hash:
-            self.store.status(bot_id, "error", "backend/.env ichida TELEGRAM_API_ID va TELEGRAM_API_HASH qiymatlarini kiriting va backend’ni qayta ishga tushiring.")
+            self.store.status(bot_id, "error", "Telegram API_ID va API_HASH kiritilmagan. Ularni panelning Sozlamalar sahifasida kiriting.")
             return
         self.store.status(bot_id, "starting")
         self.tasks[bot_id] = asyncio.create_task(self.listen(row))

@@ -695,3 +695,17 @@ dialog label { margin-top: 6px }
 @media (prefers-reduced-motion: reduce) {
   *, *:before, *:after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important }
 }
+
+/* ── Sozlamalar ───────────────────────────────────────────── */
+.settings .card { max-width: 640px }
+.settings-form { display: grid; gap: 8px; padding: 4px 18px 18px }
+.settings-form > p.muted { font-size: 13px; margin-bottom: 8px }
+.settings-form label { margin-top: 8px }
+.settings-form > input { min-height: 40px }
+.settings-form small { font-size: 12px; line-height: 1.5 }
+.settings-form a { color: var(--lavender); display: inline-flex; align-items: center; gap: 3px }
+.settings-form p.error { margin: 6px 0 0 }
+.settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 10px }
+.settings-actions small { flex: 1 1 220px }
+.admin-block .icon[aria-current="page"] { background: var(--selected); color: var(--lavender) }
+p.error.banner { align-items: center; flex-wrap: wrap }

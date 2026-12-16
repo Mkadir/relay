@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, ArrowRight, Eye, EyeOff, LayoutGrid, LogOut, MessagesSquare, Plus, Send, Users as UsersIcon, X } from 'lucide-react';
-import { request, usePolling, type BotRow } from './api';
+import { Activity, ArrowRight, Eye, EyeOff, LayoutGrid, LogOut, MessagesSquare, Plus, Send, Settings as SettingsIcon, Users as UsersIcon, X } from 'lucide-react';
+import { request, usePolling, type BotRow, type Settings } from './api';
 import { Overview } from './Overview';
 import { Inbox, type Thread } from './Inbox';
 import { Events } from './Events';
 import { BotPage } from './BotPage';
 import { Users } from './Users';
 import { SendPage, type Picked, type SendDraft } from './Send';
+import { SettingsPage } from './Settings';
 import { statusLabel, toast, Toasts } from './ui';
 import '@fontsource/ibm-plex-sans/400.css';
 import '@fontsource/ibm-plex-sans/500.css';
@@ -16,7 +17,7 @@ import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/500.css';
 import './style.css';
 
-type Page = { name: 'overview' | 'inbox' | 'events' | 'users' | 'send' } | { name: 'bot'; id: string };
+type Page = { name: 'overview' | 'inbox' | 'events' | 'users' | 'send' | 'settings' } | { name: 'bot'; id: string };
 
 function Brand() {
   return <div className="brand"><i aria-hidden="true"><b/><b/><b/></i>Relay</div>;
@@ -77,6 +78,7 @@ function App() {
   const bots = usePolling(apiKey ? signal => request<BotRow[]>(apiKey, '/bots', { signal }) : null, [apiKey], 5000);
   const list = bots.data ?? [];
   const counts = usePolling(apiKey ? signal => request<{ unanswered: number }>(apiKey, '/counts', { signal }) : null, [apiKey], 10000);
+  const settings = usePolling(apiKey ? signal => request<Settings>(apiKey, '/settings', { signal }) : null, [apiKey], 60000);
   const keyRejected = bots.error.includes('kaliti');
   useEffect(() => {
     if (keyRejected) { sessionStorage.removeItem('adminKey'); setApiKey(''); }
@@ -145,16 +147,22 @@ function App() {
       </div>
       <div className="admin-block"><span className="avatar a2" aria-hidden="true">AT</span>
         <span><strong>Admin</strong><small>Egasi</small></span>
+        <button className="icon" aria-label="Sozlamalar" title="Sozlamalar" aria-current={page.name === 'settings' ? 'page' : undefined}
+          onClick={() => setPage({ name: 'settings' })}><SettingsIcon size={16}/></button>
         <button className="icon" aria-label="Chiqish" title="Chiqish" onClick={logout}><LogOut size={16}/></button></div>
     </aside>
 
     <section className={'work' + (page.name === 'inbox' ? ' flush' : '')}>
       {bots.error && !bots.error.includes('kaliti') && <p role="alert" className="error banner">{bots.error}</p>}
+      {settings.data && !settings.data.telegram.source && page.name !== 'settings' && <p role="status" className="error banner">
+        <span>Telegram API_ID va API_HASH kiritilmagan — botlar ulana olmaydi.</span>
+        <button className="link-btn" onClick={() => setPage({ name: 'settings' })}>Sozlamalarni ochish</button></p>}
       {page.name === 'overview' && <Overview apiKey={apiKey} bots={list} openBot={id => setPage({ name: 'bot', id })} addBot={openAdd}
         search={findUsers} openInbox={() => setPage({ name: 'inbox' })}/>}
       {page.name === 'users' && <Users apiKey={apiKey} bots={list} initialQuery={userQuery} openThread={openThread} compose={compose}/>}
       {page.name === 'send' && <SendPage apiKey={apiKey} bots={list} draft={draft} clearDraft={() => setDraft(null)}/>}
       {page.name === 'inbox' && <Inbox apiKey={apiKey} bots={list} thread={thread} setThread={setThread} changed={counts.reload}/>}
+      {page.name === 'settings' && <SettingsPage apiKey={apiKey} changed={() => { bots.reload(); settings.reload(); }}/>}
       {page.name === 'events' && <Events apiKey={apiKey} bots={list} openThread={openThread}/>}
       {page.name === 'bot' && (current
         ? <BotPage key={current.id} apiKey={apiKey} bot={current} changed={bots.reload}/>

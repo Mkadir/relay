@@ -33,6 +33,7 @@ npm install
 `backend/.env` ichida:
 
 - `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` — [my.telegram.org](https://my.telegram.org) dan
+  (ixtiyoriy: ularni panelning “Sozlamalar” sahifasida ham kiritish mumkin — panelda saqlangani ustun turadi)
 - `ENCRYPTION_KEY` — `.venv/bin/python -c 'import secrets; print(secrets.token_hex(32))'`
   (bot tokenlari va sessiyalar shu kalit bilan AES-256-GCM’da shifrlanadi; yo‘qotsangiz bazani ochib bo‘lmaydi)
 - `ADMIN_API_KEY` — panelga kirish kaliti, uzun tasodifiy qator

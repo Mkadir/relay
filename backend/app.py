@@ -47,6 +47,11 @@ async def lifespan(application):
     writer = Writer(store.open_writer())
     writer_task = asyncio.create_task(writer.run())
     listeners = Listeners(store, telegram_id, telegram_hash, key, writer=writer)
+    # Panelda saqlangan Telegram kalitlari .env'dagidan ustun turadi.
+    saved = {row["key"]: row["value"] for row in store.all("SELECT key, value FROM settings")}
+    if saved.get("telegram_api_id") and saved.get("telegram_api_hash"):
+        listeners.api_id = int(saved["telegram_api_id"])
+        listeners.api_hash = listeners.unseal(saved["telegram_api_hash"])
     application.state.store = store
     application.state.writer = writer
     application.state.listeners = listeners
@@ -103,6 +108,13 @@ class Outgoing(BaseModel):
     text: str = Field(min_length=1, max_length=4096)
 
 
+class TelegramSettings(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, hide_input_in_errors=True)
+    api_id: int = Field(ge=1, le=2**31 - 1)
+    # Bo'sh qoldirilsa, saqlangan hash o'zgarmaydi.
+    api_hash: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{32}$")
+
+
 def get_bot(bot_id):
     row = app.state.store.one("SELECT * FROM bots WHERE id=?", bot_id)
     if not row:
@@ -114,6 +126,45 @@ def telegram_id_from_token(token):
     if not re.fullmatch(r"[1-9][0-9]{0,19}:[A-Za-z0-9_-]+", token):
         raise HTTPException(400, "Bot tokeni formati noto‘g‘ri")
     return token.split(":", 1)[0]
+
+
+def telegram_settings():
+    listeners = app.state.listeners
+    saved = app.state.store.one("SELECT 1 FROM settings WHERE key='telegram_api_hash'")
+    configured = bool(listeners.api_id and listeners.api_hash)
+    return {
+        "api_id": listeners.api_id or None,
+        # Hash to'liq qaytarilmaydi: faqat qaysi biri saqlanganini tanish uchun oxirgi 4 belgi.
+        "api_hash_hint": listeners.api_hash[-4:] if listeners.api_hash else None,
+        "source": "panel" if saved else "env" if configured else None,
+    }
+
+
+@api.get("/settings")
+async def get_settings():
+    return {"telegram": telegram_settings()}
+
+
+@api.post("/settings/telegram")
+async def save_telegram_settings(data: TelegramSettings):
+    store, listeners = app.state.store, app.state.listeners
+    api_hash = data.api_hash.lower() if data.api_hash else listeners.api_hash
+    if not api_hash:
+        raise HTTPException(400, "API_HASH ni kiriting")
+    with store.db:
+        store.db.executemany(
+            """INSERT INTO settings (key, value) VALUES (?, ?)
+               ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP""",
+            [("telegram_api_id", str(data.api_id)), ("telegram_api_hash", listeners.seal(api_hash))],
+        )
+    async with lifecycle_lock:
+        listeners.api_id, listeners.api_hash = data.api_id, api_hash
+        # Ishlab turgan botlarga tegilmaydi; xato bilan to'xtaganlari yangi kalitlar bilan qayta ulanadi.
+        failed = [row for row in store.all("SELECT * FROM bots WHERE status='error'")
+                  if row["id"] not in listeners.tasks]
+        for row in failed:
+            listeners.start(row)
+    return {"telegram": telegram_settings(), "restarted": len(failed)}
 
 
 @api.get("/bots")
