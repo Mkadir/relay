@@ -53,3 +53,40 @@ def test_service_messages_are_stored(store):
     upsert_private(store.db, "b", "7", None, None, m)
     row = store.one("SELECT media_type, media_json FROM messages")
     assert row["media_type"] == "service" and "MessageActionScreenshotTaken" in row["media_json"]
+
+
+def test_update_hashes_are_backfilled_and_duplicates_dropped(tmp_path):
+    p = tmp_path / "old.sqlite"
+    db = sqlite3.connect(p)
+    db.executescript("""
+        CREATE TABLE updates (id INTEGER PRIMARY KEY, bot_id TEXT NOT NULL, kind TEXT NOT NULL,
+            payload BLOB NOT NULL, received_at TEXT DEFAULT CURRENT_TIMESTAMP);
+        INSERT INTO updates (bot_id, kind, payload) VALUES
+            ('b','K',x'0102'), ('b','K',x'0102'), ('b','K',x'0304'), ('c','K',x'0102');
+    """)
+    db.commit()
+    db.close()
+    s = Store(p)
+    rows = s.all("SELECT id, bot_id, payload_hash FROM updates ORDER BY id")
+    assert [(r["id"], r["bot_id"]) for r in rows] == [(1, "b"), (3, "b"), (4, "c")]
+    from store import payload_hash
+    assert rows[0]["payload_hash"] == payload_hash(b"\x01\x02")
+    s.db.close()
+    # A second start does not touch the rows again.
+    assert Store(p).one("SELECT COUNT(*) AS n FROM updates")["n"] == 3
+
+
+def test_store_update_skips_a_repeat_by_hash(store):
+    from telethon.tl import types
+    from message_sync import store_update
+    from tests.tl import NOW
+    update = types.UpdateBotStopped(user_id=7, date=NOW, stopped=True, qts=1)
+    with store.db:
+        store_update(store.db, "b", update)
+        store_update(store.db, "b", update)
+        store_update(store.db, "other", update)
+    plan = " ".join(r[3] for r in store.db.execute(
+        "EXPLAIN QUERY PLAN SELECT 1 FROM updates WHERE bot_id='b' AND payload_hash='x'"))
+    assert store.one("SELECT COUNT(*) AS n FROM updates WHERE bot_id='b'")["n"] == 1
+    assert store.one("SELECT COUNT(*) AS n FROM updates")["n"] == 2
+    assert "updates_identity" in plan

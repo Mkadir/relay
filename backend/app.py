@@ -55,7 +55,8 @@ async def lifespan(application):
         for row in store.all("SELECT id, token_enc FROM bots WHERE telegram_id IS NULL"):
             bot_id = listeners.unseal(row["token_enc"]).split(":", 1)[0]
             store.write("UPDATE OR IGNORE bots SET telegram_id=? WHERE id=?", bot_id, row["id"])
-        for row in store.all("SELECT * FROM bots WHERE status IN ('running', 'starting')"):
+        # A bot that was in error when the service stopped is retried too; only a stop by the admin sticks.
+        for row in store.all("SELECT * FROM bots WHERE status IN ('running', 'starting', 'error')"):
             listeners.start(row)
         yield
     finally:

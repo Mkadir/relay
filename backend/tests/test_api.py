@@ -73,3 +73,20 @@ def test_media_file_is_served(client, db):
 def test_media_needs_a_connected_bot(client, db):
     db.execute("INSERT INTO bots (id, name, token_enc) VALUES ('b','n','x')")
     assert client.get("/api/bots/b/media/31", headers=AUTH).status_code == 409
+
+
+def test_bots_in_error_are_started_again_on_startup(db_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app as backend
+    from listeners import Listeners
+    from store import Store
+    s = Store(db_path)
+    s.write("""INSERT INTO bots (id, name, token_enc, status, telegram_id) VALUES
+               ('e','n','x','error','1'), ('r','n','x','running','2'), ('s','n','x','stopped','3')""")
+    s.db.close()
+    started = []
+    monkeypatch.setattr(Listeners, "start", lambda self, row: started.append(row["id"]))
+    with TestClient(backend.app):
+        pass
+    assert sorted(started) == ["e", "r"]

@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from telethon import errors, functions, types
 from telethon.extensions import BinaryReader
 
-from store import record_event, upsert_private
+from store import payload_hash, record_event, upsert_private
 
 log = logging.getLogger(__name__)
 SCOPE = "common"
@@ -88,11 +88,10 @@ def store_update(conn, bot_id, update):
     kind, payload = type(update).__name__, bytes(update)
     payload_json = json.dumps(update.to_dict(), default=str, ensure_ascii=False)
     conn.execute("""
-        INSERT INTO updates (bot_id, kind, payload, payload_json)
-        SELECT ?, ?, ?, ? WHERE NOT EXISTS (
-            SELECT 1 FROM updates WHERE bot_id=? AND kind=? AND payload=?
-        )
-    """, (bot_id, kind, payload, payload_json, bot_id, kind, payload))
+        INSERT INTO updates (bot_id, kind, payload, payload_json, payload_hash)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(bot_id, payload_hash) DO NOTHING
+    """, (bot_id, kind, payload, payload_json, payload_hash(payload)))
 
 
 async def pull_once(client, store, writer, bot_id):

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 
@@ -52,6 +53,11 @@ def upsert_private(conn, bot_id, user_id, user, access_hash, message, sender=Non
                                str(access_hash) if access_hash is not None else None,
                                known, known, known))
     upsert_message(conn, bot_id, user_id, message, "out" if message.out else "in", sender)
+
+
+def payload_hash(payload):
+    """Identity of a raw update: the bytes start with the constructor id, so the kind is included."""
+    return hashlib.sha256(payload).hexdigest()
 
 
 def record_event(conn, bot_id, kind, detail=None):
@@ -147,6 +153,17 @@ class Store:
             self.add_column("messages", "media_json", "TEXT")
             self.add_column("users", "blocked_at", "TEXT")
             self.add_column("updates", "payload_json", "TEXT")
+            # Update dedupe used to compare every stored payload of the bot, so each insert got
+            # slower as the table grew. A hash with a unique index makes it one index lookup.
+            if self.add_column("updates", "payload_hash", "TEXT"):
+                self.db.create_function("sha256_hex", 1, payload_hash, deterministic=True)
+                self.db.execute("UPDATE updates SET payload_hash = sha256_hex(payload)")
+                self.db.execute("""
+                    DELETE FROM updates WHERE id NOT IN (
+                        SELECT MIN(id) FROM updates GROUP BY bot_id, payload_hash
+                    )
+                """)
+            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS updates_identity ON updates(bot_id, payload_hash)")
             self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS bots_telegram_id ON bots(telegram_id)")
             self.db.execute("""
                 CREATE INDEX IF NOT EXISTS message_identity
@@ -172,6 +189,8 @@ class Store:
         columns = self.db.execute(f"PRAGMA table_info({table})")
         if all(row["name"] != name for row in columns):
             self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+            return True
+        return False
 
     def open_writer(self):
         return connect(self.path, check_same_thread=False)
