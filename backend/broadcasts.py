@@ -4,6 +4,8 @@ Users who have blocked the bot are always left out. The outbox worker sends at
 the rate Telegram allows and awaits FloodWaits, so a campaign never fails just
 because it is large.
 """
+import asyncio
+import hashlib
 import json
 from typing import Literal
 
@@ -27,6 +29,8 @@ class Preview(BaseModel):
 
 class NewBroadcast(Preview):
     text: str = Field(min_length=1, max_length=4096)
+    request_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{16,96}$")
+    audience_version: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 def audience_where(bot_id, audience):
@@ -50,50 +54,74 @@ def need_bot(store, bot_id):
         raise HTTPException(404, "Bot topilmadi")
 
 
-def count(store, bot_id, audience):
-    where, params = audience_where(bot_id, audience)
-    return store.one(f"SELECT COUNT(*) AS n FROM users AS u WHERE {where}", *params)["n"]
+def audience_version(data, ids):
+    # Hash identities, not just the size. The same count can cover different people.
+    payload = [data.bot, data.audience.model_dump(), sorted(ids)]
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
 @router.post("/broadcasts/preview")
-async def preview(request: Request, data: Preview):
+def preview(request: Request, data: Preview):
     store = request.app.state.store
     need_bot(store, data.bot)
-    return {"count": count(store, data.bot, data.audience)}
+    where, params = audience_where(data.bot, data.audience)
+    rows = store.all(f"SELECT u.user_id FROM users AS u WHERE {where}", *params)
+    return {"count": len(rows), "audience_version": audience_version(data, (r["user_id"] for r in rows))}
 
 
-@router.post("/broadcasts", status_code=201)
-async def create(request: Request, data: NewBroadcast):
-    store = request.app.state.store
+def enqueue_campaign(store, data):
     need_bot(store, data.bot)
     if not data.text.strip():
         raise HTTPException(400, "Xabar matnini kiriting")
     where, params = audience_where(data.bot, data.audience)
-    if not count(store, data.bot, data.audience):
-        raise HTTPException(400, "Tanlangan auditoriyada qabul qiluvchi yo‘q")
-    with store.db:
-        campaign = store.db.execute(
-            "INSERT INTO campaigns (bot_id, text, audience_json) VALUES (?, ?, ?)",
-            (data.bot, data.text, data.audience.model_dump_json())).lastrowid
-        total = store.db.execute(f"""
+    audience = data.audience.model_dump_json()
+    with store.session() as conn, conn:
+        inserted = conn.execute("""
+            INSERT INTO campaigns (bot_id, text, audience_json, request_id, audience_version)
+            VALUES (?, ?, ?, ?, ?) ON CONFLICT(request_id) DO NOTHING RETURNING id
+        """, (data.bot, data.text, audience, data.request_id, data.audience_version)).fetchone()
+        if not inserted:
+            existing = conn.execute("SELECT * FROM campaigns WHERE request_id=?", (data.request_id,)).fetchone()
+            if (existing["bot_id"], existing["text"], existing["audience_json"], existing["audience_version"]) != (
+                    data.bot, data.text, audience, data.audience_version):
+                raise HTTPException(409, "Ushbu so‘rov identifikatori boshqa xabar uchun ishlatilgan")
+            return {"id": existing["id"], "total": existing["total"]}
+        campaign = inserted["id"]
+        # Validate the exact set inserted in this transaction. A mismatch rolls
+        # back both the campaign and its rows before any worker can see them.
+        rows = conn.execute(f"""
             INSERT INTO outbox (bot_id, user_id, text, campaign_id)
             SELECT u.bot_id, u.user_id, ?, ? FROM users AS u WHERE {where} ORDER BY u.user_id
-        """, (data.text, campaign, *params)).rowcount
-        store.db.execute("UPDATE campaigns SET total=? WHERE id=?", (total, campaign))
-    request.app.state.listeners.wake(data.bot)
+            RETURNING user_id
+        """, (data.text, campaign, *params)).fetchall()
+        if audience_version(data, (r["user_id"] for r in rows)) != data.audience_version:
+            raise HTTPException(409, "Auditoriya o‘zgardi. Qabul qiluvchilarni qayta tekshirib, tasdiqlang.")
+        if not rows:
+            raise HTTPException(400, "Tanlangan auditoriyada qabul qiluvchi yo‘q")
+        total = len(rows)
+        conn.execute("UPDATE campaigns SET total=? WHERE id=?", (total, campaign))
     return {"id": campaign, "total": total}
 
 
+@router.post("/broadcasts", status_code=201)
+async def create(request: Request, data: NewBroadcast):
+    result = await asyncio.to_thread(enqueue_campaign, request.app.state.store, data)
+    request.app.state.listeners.wake(data.bot)
+    return result
+
+
 @router.get("/broadcasts")
-async def listing(request: Request):
+def listing(request: Request):
     rows = request.app.state.store.all("""
         SELECT c.id, c.bot_id, b.name AS bot_name, c.text, c.total, c.cancelled, c.created_at, c.audience_json,
-               COALESCE(SUM(o.status = 'sent'), 0) AS sent, COALESCE(SUM(o.status = 'failed'), 0) AS failed,
-               COALESCE(SUM(o.status = 'queued'), 0) AS queued, COALESCE(SUM(o.status = 'cancelled'), 0) AS cancelled_count,
+               COUNT(o.id) FILTER (WHERE o.status = 'sent') AS sent,
+               COUNT(o.id) FILTER (WHERE o.status = 'failed') AS failed,
+               COUNT(o.id) FILTER (WHERE o.status = 'queued') AS queued,
+               COUNT(o.id) FILTER (WHERE o.status = 'cancelled') AS cancelled_count,
                MAX(o.sent_at) AS last_sent_at
         FROM campaigns AS c JOIN bots AS b ON b.id = c.bot_id
         LEFT JOIN outbox AS o ON o.campaign_id = c.id
-        GROUP BY c.id ORDER BY c.id DESC LIMIT 50
+        GROUP BY c.id, b.name ORDER BY c.id DESC LIMIT 50
     """)
     for row in rows:
         row["status"] = "cancelled" if row["cancelled"] else ("done" if row["queued"] == 0 else "running")
@@ -102,17 +130,17 @@ async def listing(request: Request):
 
 
 @router.post("/broadcasts/{campaign_id}/cancel")
-async def cancel(request: Request, campaign_id: int):
+def cancel(request: Request, campaign_id: int):
     store = request.app.state.store
-    with store.db:
-        if not store.db.execute("UPDATE campaigns SET cancelled=1 WHERE id=?", (campaign_id,)).rowcount:
+    with store.session() as conn, conn:
+        if not conn.execute("UPDATE campaigns SET cancelled=1 WHERE id=?", (campaign_id,)).rowcount:
             raise HTTPException(404, "Yuborish topilmadi")
-        store.db.execute("UPDATE outbox SET status='cancelled' WHERE campaign_id=? AND status='queued'", (campaign_id,))
+        conn.execute("UPDATE outbox SET status='cancelled' WHERE campaign_id=? AND status='queued'", (campaign_id,))
     return {"ok": True}
 
 
 @router.get("/broadcasts/{campaign_id}/failures")
-async def failures(request: Request, campaign_id: int):
+def failures(request: Request, campaign_id: int):
     return request.app.state.store.all("""
         SELECT o.user_id, o.error, u.username, u.first_name, u.last_name
         FROM outbox AS o LEFT JOIN users AS u ON u.bot_id = o.bot_id AND u.user_id = o.user_id

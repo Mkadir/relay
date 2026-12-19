@@ -1,9 +1,24 @@
 import asyncio
 import sqlite3
 
+import psycopg
 import pytest
 
 from writer import Writer
+
+
+async def test_uncertain_commit_is_not_replayed(writer, store):
+    calls = []
+
+    def uncertain(conn):
+        calls.append(1)
+        raise psycopg.OperationalError("connection broken during commit")
+
+    with pytest.raises(psycopg.OperationalError):
+        await writer.submit(uncertain)
+    assert len(calls) == 1
+    await writer.submit(insert_gap("recovered"))
+    assert store.one("SELECT reason FROM gaps")[0] == "recovered"
 
 
 def insert_gap(reason):

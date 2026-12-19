@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 export type Status = 'starting' | 'running' | 'stopped' | 'error';
 export type BotRow = { id: string; name: string; status: Status; last_error: string | null; telegram_id?: string | null };
@@ -7,21 +7,25 @@ export type OverviewBot = BotRow & {
   latency_median: number | null; latency_p95: number | null;
 };
 export type Overview = {
+  range_start: string; range_end: string;
   totals: {
     messages: number; active_users: number; new_users: number; gaps: number; bots: number; running: number;
     latency_median: number | null; latency_p95: number | null; unanswered: number;
   };
   bots: OverviewBot[];
-  activity: { hour: string; inn: number; out: number }[];
+  activity: { hour: string; inn: number; out: number; unknown: number }[];
 };
 export type Conversation = {
   bot_id: string; bot_name: string; user_id: string; username: string | null; first_name: string | null; last_name: string | null;
   preview: string | null; last_message_at: string; last_direction: 'in' | 'out' | null; last_sender: string | null;
-  last_media_json: string | null; resolved_at: string | null; open: boolean;
+  last_message_id: string; last_media_json: string | null; resolved_at: string | null; open: boolean;
 };
+export type ConversationPage = { items: Conversation[]; total: number; unanswered: number };
 export type Message = {
+  resolved: boolean;
   id: number; user_id: string; message_id: string; text: string | null; received_at: string;
   direction: 'in' | 'out' | null; media_type: string | null; sender: string | null; media_json: string | null;
+  media_loaded_at: string | null;
 };
 export type Profile = {
   user_id: string; username: string | null; first_name: string | null; last_name: string | null;
@@ -54,6 +58,18 @@ export type Health = {
 };
 export type Gap = { id: number; scope: string; from_pts: number | null; to_pts: number | null; started_at: string; reason: string; recovered: number };
 
+export type TelegramSettings = { api_id: number | null; api_hash_hint: string | null; source: 'panel' | 'env' | null };
+export type Settings = { telegram: TelegramSettings };
+
+/** randomUUID may be unavailable on a LAN over HTTP. */
+export function createRequestId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
 export async function request<T>(key: string, path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch('/api' + path, {
     ...options,
@@ -61,35 +77,40 @@ export async function request<T>(key: string, path: string, options: RequestInit
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    throw Error(typeof payload?.detail === 'string' ? payload.detail : 'API xatosi (' + response.status + ')');
+    throw Object.assign(new Error(typeof payload?.detail === 'string' ? payload.detail : 'API xatosi (' + response.status + ')'),
+      { status: response.status, deliveryFailed: response.headers.get('X-Relay-Delivery') === 'failed' });
   }
+  if (payload === null) throw new Error('Serverdan to‘liq javob kelmadi. Qayta urinib ko‘ring.');
   return payload as T;
 }
 
-/** Loads now, then again every `ms` until the inputs change or the view goes away. */
-export function usePolling<T>(load: ((signal: AbortSignal) => Promise<T>) | null, deps: unknown[], ms = 4000) {
-  const [data, setData] = useState<T>();
-  const [error, setError] = useState('');
+/** Scope data and errors to the inputs that requested them, including on the first render after a switch. */
+export function usePolling<T>(load: ((signal: AbortSignal) => Promise<T>) | null, deps: unknown[], ms: number | null = 4000) {
+  const scope = useMemo(() => ({}), [...deps, Boolean(load)]);
+  const [result, setResult] = useState<{ scope: object; data?: T; error: string; tick: number }>();
   const [tick, setTick] = useState(0);
-  const loader = useRef(load);
-  loader.current = load;
+  const current = result?.scope === scope ? result : undefined;
   useEffect(() => {
-    if (!loader.current) { setData(undefined); return; }
+    // A paused view still loads a new filter once. Pausing an existing view cancels its timer and fetch.
+    if (!load || (ms === null && current?.tick === tick)) return;
+    const fetchData = load;
     const controller = new AbortController();
     let timer: number | undefined;
     async function run() {
       try {
-        const next = await loader.current!(controller.signal);
-        if (!controller.signal.aborted) { setData(next); setError(''); }
+        const data = await fetchData(controller.signal);
+        if (!controller.signal.aborted) setResult({ scope, data, error: '', tick });
       } catch (cause) {
-        if (!controller.signal.aborted) setError((cause as Error).message);
+        if (!controller.signal.aborted) setResult(prev => ({
+          scope, data: prev?.scope === scope ? prev.data : undefined, error: (cause as Error).message, tick,
+        }));
       } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(run, ms);
+        if (!controller.signal.aborted && ms !== null) timer = window.setTimeout(run, ms);
       }
     }
     void run();
     return () => { controller.abort(); window.clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, tick, Boolean(load)]);
-  return { data, error, reload: () => setTick(value => value + 1) };
+  }, [scope, tick, ms]);
+  return { data: current?.data, error: current?.error ?? '', reload: () => setTick(value => value + 1) };
 }

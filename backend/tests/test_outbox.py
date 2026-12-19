@@ -104,6 +104,31 @@ async def test_transient_error_retries_later(store, writer):
     assert row["status"] == "queued" and row["attempts"] == 1 and row["not_before"] > 0
 
 
+async def test_raw_telegram_retry_uses_persisted_random_id(store, writer):
+    from telethon import functions
+
+    calls = []
+
+    class RawTelegram:
+        async def __call__(self, request):
+            assert isinstance(request, functions.messages.SendMessageRequest)
+            calls.append(request.random_id)
+            if len(calls) == 1:
+                raise OSError("response lost")
+            return object()
+
+        def _get_response_message(self, request, result, peer):
+            return msg(55, peer.user_id, request.message, out=True)
+
+    seed(store, ("7", "salom"))
+    clock = await drain(RawTelegram(), store, writer)
+    persisted = store.one("SELECT random_id FROM outbox")[0]
+    await clock.sleep(10)
+    await drain(RawTelegram(), store, writer, clock)
+    assert persisted and calls == [persisted, persisted]
+    assert store.one("SELECT message_id FROM outbox WHERE status='sent'")[0] == 55
+
+
 async def test_delivered_message_is_never_sent_twice_even_if_recording_fails(store, writer, monkeypatch):
     seed(store, ("7", "salom"))
 

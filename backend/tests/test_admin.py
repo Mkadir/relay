@@ -42,7 +42,7 @@ def test_resolve_removes_from_unanswered(client, db):
     seed(db)
     unanswered = lambda: {(r["bot_id"], r["user_id"]) for r in client.get("/api/conversations?filter=unanswered", headers=AUTH).json()}  # noqa: E731
     assert ("a", "7") in unanswered()
-    client.post("/api/conversations/a/7/resolve", json={"resolved": True}, headers=AUTH)
+    client.post("/api/conversations/a/7/resolve", json={"resolved": True, "message_id": "1"}, headers=AUTH)
     assert ("a", "7") not in unanswered()
     media = client.get("/api/conversations?filter=media", headers=AUTH).json()
     assert [(r["bot_id"], r["user_id"]) for r in media] == [("a", "8")]
@@ -56,8 +56,13 @@ def test_broadcast_preview_create_list_cancel(client, db):
     assert client.post("/api/broadcasts/preview", json={"bot": "a", "audience": {"kind": "tag", "tag": "VIP"}}, headers=AUTH).json()["count"] == 1
     assert client.post("/api/broadcasts/preview", json={"bot": "a", "audience": {"kind": "active", "days": 1}}, headers=AUTH).json()["count"] == 2
     assert client.post("/api/broadcasts/preview", json={"bot": "a", "audience": {"kind": "users", "user_ids": ["8", "9"]}}, headers=AUTH).json()["count"] == 1
-    created = client.post("/api/broadcasts", json={**body, "text": "Aksiya!"}, headers=AUTH).json()
+    preview = client.post("/api/broadcasts/preview", json=body, headers=AUTH).json()
+    data = {**body, "text": "Aksiya!", "request_id": "campaign-request-1", "audience_version": preview["audience_version"]}
+    created = client.post("/api/broadcasts", json=data, headers=AUTH).json()
     assert created["total"] == 2
+    assert client.post("/api/broadcasts", json=data, headers=AUTH).json() == created
+    assert client.post("/api/broadcasts", json={**data, "text": "other"}, headers=AUTH).status_code == 409
+    assert db.execute("SELECT COUNT(*) FROM campaigns").fetchone()[0] == 1
     assert db.execute("SELECT COUNT(*) FROM outbox WHERE campaign_id=?", (created["id"],)).fetchone()[0] == 2
     listed = client.get("/api/broadcasts", headers=AUTH).json()[0]
     assert (listed["queued"], listed["sent"], listed["status"], listed["bot_name"]) == (2, 0, "running", "Do'kon")
@@ -66,9 +71,33 @@ def test_broadcast_preview_create_list_cancel(client, db):
     assert (listed["queued"], listed["cancelled_count"], listed["status"]) == (0, 2, "cancelled")
 
 
+def test_changed_recipients_with_same_count_need_a_new_preview(client, db):
+    seed(db)
+    body = {"bot": "a", "audience": {"kind": "all"}}
+    def preview():
+        return client.post("/api/broadcasts/preview", json=body, headers=AUTH).json()
+    first = preview()
+    db.execute("UPDATE users SET blocked_at=CASE WHEN user_id='7' THEN CURRENT_TIMESTAMP ELSE NULL END WHERE bot_id='a'")
+    second = preview()
+    assert first["count"] == second["count"] == 2
+    assert first["audience_version"] != second["audience_version"]
+    data = {**body, "text": "hello", "request_id": "campaign-request-2"}
+    assert client.post("/api/broadcasts", json=data, headers=AUTH).status_code == 422
+    data["audience_version"] = first["audience_version"]
+    assert client.post("/api/broadcasts", json=data, headers=AUTH).status_code == 409
+    assert db.execute("SELECT COUNT(*) FROM campaigns").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM outbox").fetchone()[0] == 0
+    data["audience_version"] = second["audience_version"]
+    assert client.post("/api/broadcasts", json=data, headers=AUTH).status_code == 201
+    assert db.execute("SELECT user_id FROM outbox ORDER BY id").fetchall() == [("8",), ("9",)]
+
+
 def test_empty_broadcast_is_refused(client, db):
     seed(db)
-    r = client.post("/api/broadcasts", json={"bot": "a", "text": "x", "audience": {"kind": "tag", "tag": "yo'q"}}, headers=AUTH)
+    body = {"bot": "a", "audience": {"kind": "tag", "tag": "yo'q"}}
+    preview = client.post("/api/broadcasts/preview", json=body, headers=AUTH).json()
+    data = {**body, "text": "x", "request_id": "campaign-request-3", "audience_version": preview["audience_version"]}
+    r = client.post("/api/broadcasts", json=data, headers=AUTH)
     assert r.status_code == 400
 
 

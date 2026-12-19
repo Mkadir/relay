@@ -1,12 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AlertTriangle, Check, Search, Send as SendIcon, X } from 'lucide-react';
-import { request, usePolling, type Audience, type BotRow, type Campaign, type TagCount, type UserRow } from './api';
+import { createRequestId, request, usePolling, type Audience, type BotRow, type Campaign, type TagCount, type UserRow } from './api';
 import { Avatar, dateOf, dayLabel, n, personName, StatusBadge, timeOf } from './ui';
 
 const RATE = 25;
 
 export type Picked = { user_id: string; name: string };
 export type SendDraft = { bot: string; users: Picked[] };
+type Preview = { count: number; audience_version: string };
+type Confirmation = { bot: string; audience: Audience; text: string; request_id: string; audience_version: string };
 
 /** Search the chosen bot's users and tick the ones to write to. Blocked users are not offered. */
 function UserPicker({ apiKey, bot, picked, setPicked }: { apiKey: string; bot: string; picked: Picked[]; setPicked(next: Picked[]): void }) {
@@ -104,8 +106,9 @@ export function SendPage({ apiKey, bots, draft, clearDraft }: { apiKey: string; 
   const [tag, setTag] = useState('');
   const [days, setDays] = useState(30);
   const [text, setText] = useState('');
-  const [count, setCount] = useState<number | null>(null);
-  const [confirming, setConfirming] = useState(false);
+  const [preview, setPreview] = useState<(Preview & { key: string }) | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -119,39 +122,55 @@ export function SendPage({ apiKey, bots, draft, clearDraft }: { apiKey: string; 
   const audience: Audience = kind === 'tag' ? { kind, tag } : kind === 'active' ? { kind, days }
     : kind === 'users' ? { kind, user_ids: picked.map(p => p.user_id) } : { kind };
   const key = JSON.stringify({ bot, audience });
+  useEffect(() => { setConfirmation(null); setError(''); }, [key, text]);
   useEffect(() => {
-    if (!bot) return;
-    setError('');
-    if (kind === 'users' && !picked.length) { setCount(0); return; }
-    setCount(null);
+    setPreview(null);
+    if (!bot || (kind === 'users' && !picked.length)) return;
+    const controller = new AbortController();
     const t = window.setTimeout(() => {
-      request<{ count: number }>(apiKey, '/broadcasts/preview', { method: 'POST', body: JSON.stringify({ bot, audience }) })
-        .then(r => setCount(r.count)).catch(cause => setError((cause as Error).message));
+      request<Preview>(apiKey, '/broadcasts/preview', { method: 'POST', body: key, signal: controller.signal })
+        .then(r => { if (!controller.signal.aborted) setPreview({ ...r, key }); })
+        .catch(cause => { if (!controller.signal.aborted) setError((cause as Error).message); });
     }, 250);
-    return () => window.clearTimeout(t);
+    return () => { controller.abort(); window.clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiKey, key]);
+  }, [apiKey, key, refresh]);
 
   const botRow = bots.find(b => b.id === bot);
-  const ready = Boolean(bot && text.trim() && count);
+  const current = preview?.key === key ? preview : null;
+  const count = kind === 'users' && !picked.length ? 0 : current?.count ?? null;
+  const ready = Boolean(botRow && text.trim() && count && current?.audience_version);
+  const confirming = ready && confirmation && confirmation.text === text
+    && confirmation.audience_version === current?.audience_version
+    && JSON.stringify({ bot: confirmation.bot, audience: confirmation.audience }) === key;
 
   function ask(event: FormEvent) {
     event.preventDefault();
-    if (ready) setConfirming(true);
+    if (!busy && ready && current && !confirming) {
+      setError('');
+      setNotice('');
+      setConfirmation({ bot, text, audience, request_id: createRequestId(), audience_version: current.audience_version });
+    }
   }
 
   async function launch() {
+    if (!confirming || !confirmation || busy) return;
     setBusy(true);
     setError('');
     try {
-      const r = await request<{ id: number; total: number }>(apiKey, '/broadcasts', { method: 'POST', body: JSON.stringify({ bot, text, audience }) });
+      const r = await request<{ id: number; total: number }>(apiKey, '/broadcasts', { method: 'POST', body: JSON.stringify(confirmation) });
       setNotice(n(r.total) + ' ta xabar navbatga qo‘yildi.');
       setText('');
-      setConfirming(false);
+      setConfirmation(null);
       if (draft) clearDraft();
       setPicked([]);
       campaigns.reload();
     } catch (cause) {
+      if ((cause as { status?: number }).status === 409) {
+        setConfirmation(null);
+        setPreview(null);
+        setRefresh(n => n + 1);
+      }
       setError((cause as Error).message);
     } finally {
       setBusy(false);
@@ -169,11 +188,11 @@ export function SendPage({ apiKey, bots, draft, clearDraft }: { apiKey: string; 
       <form className="card pad-card composer side-wide" onSubmit={ask}>
         <h2>Yangi xabar</h2>
         <label className="field-label" htmlFor="send-bot">Qaysi bot nomidan</label>
-        <select id="send-bot" value={bot} onChange={e => setBot(e.target.value)}>
+        <select id="send-bot" value={bot} disabled={busy} onChange={e => setBot(e.target.value)}>
           {bots.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
         {botRow && botRow.status !== 'running' && <p className="hint warn-text"><AlertTriangle size={14}/> Bot ishlamayapti ({<StatusBadge status={botRow.status}/>}). Xabarlar u ulanguncha navbatda turadi.</p>}
 
-        <fieldset className="audience"><legend className="field-label">Kimga</legend>
+        <fieldset className="audience" disabled={busy} inert={busy}><legend className="field-label">Kimga</legend>
           <label><input type="radio" name="aud" checked={kind === 'all'} onChange={() => setKind('all')}/> Barcha foydalanuvchilar</label>
           <label><input type="radio" name="aud" checked={kind === 'tag'} disabled={!tags.data?.length} onChange={() => setKind('tag')}/> Teg bo‘yicha
             <select aria-label="Teg" value={tag} disabled={kind !== 'tag'} onChange={e => setTag(e.target.value)}>
@@ -190,15 +209,15 @@ export function SendPage({ apiKey, bots, draft, clearDraft }: { apiKey: string; 
           <small className="muted"> · botni bloklaganlar chiqarib tashlanadi</small></p>
 
         <label className="field-label" htmlFor="send-text">Xabar</label>
-        <textarea id="send-text" rows={6} maxLength={4096} value={text} onChange={e => setText(e.target.value)} placeholder="Xabar matni…"/>
+        <textarea id="send-text" rows={6} disabled={busy} maxLength={4096} value={text} onChange={e => setText(e.target.value)} placeholder="Xabar matni…"/>
         <div className="composer-foot">
           <small className="muted num">{text.length} / 4096{count ? ' · taxminan ' + Math.max(1, Math.ceil(count / RATE)) + ' s (sekundiga ' + RATE + ' ta)' : ''}</small>
-          <button className="primary" disabled={!ready || busy}><SendIcon size={15}/> Yuborish</button>
+          <button className="primary" disabled={!ready || busy || !!confirming}><SendIcon size={15}/> Yuborish</button>
         </div>
         {confirming && <div className="confirm" role="alertdialog" aria-label="Yuborishni tasdiqlash">
           <p><strong className="num">{n(count ?? 0)} ta</strong> foydalanuvchiga <strong>{botRow?.name}</strong> nomidan yuboriladi.
             Yuborilgan xabarni qaytarib bo‘lmaydi.</p>
-          <div className="row"><button type="button" className="quiet" onClick={() => setConfirming(false)}>Bekor qilish</button>
+          <div className="row"><button type="button" className="quiet" disabled={busy} onClick={() => setConfirmation(null)}>Bekor qilish</button>
             <button type="button" className="primary" disabled={busy} onClick={() => void launch()}>{busy ? 'Navbatga qo‘yilmoqda…' : 'Ha, yuborish'}</button></div>
         </div>}
         {error && <p role="alert" className="error">{error}</p>}

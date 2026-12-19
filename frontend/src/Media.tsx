@@ -7,7 +7,10 @@ export type Media = { type: string; [key: string]: any };
 
 export function parseMedia(json: string | null | undefined): Media | null {
   if (!json) return null;
-  try { return JSON.parse(json) as Media; } catch { return null; }
+  try {
+    const media = JSON.parse(json);
+    return typeof media?.type === 'string' && media.type ? media : null;
+  } catch { return null; }
 }
 
 const byClass: Record<string, string> = {
@@ -83,51 +86,103 @@ function bytes(size?: number) {
   return (size / 1024 / 1024).toFixed(1).replace('.', ',') + ' MB';
 }
 
-/** Fetches a message's file through the API with the admin key and exposes it as an object URL. */
-function useFile(apiKey: string, bot: string, messageId: string, thumb: boolean, enabled: boolean) {
-  const [url, setUrl] = useState('');
+/** Metadata and file requests share Telegram's retry deadline and cancellation. */
+function useMediaRequest<T>(apiKey: string, path: string, method: 'GET' | 'POST', enabled: boolean,
+  read: (response: Response) => Promise<T>, release?: (data: T) => void, cacheOnly = false) {
+  const [data, setData] = useState<T>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [wait, setWait] = useState(0);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    setData(undefined);
+    setError('');
+    setWait(0);
+    setLoading(enabled);
     if (!enabled) return;
     const controller = new AbortController();
-    let made = '';
-    setLoading(true);
-    setError('');
-    fetch('/api/bots/' + bot + '/media/' + messageId + (thumb ? '?thumb=true' : ''),
-      { headers: { Authorization: 'Bearer ' + apiKey }, signal: controller.signal })
-      .then(async response => {
+    const { signal } = controller;
+    let timer: number | undefined;
+    let made: T | undefined;
+    async function load() {
+      try {
+        const response = await fetch('/api' + path, { method, headers: { Authorization: 'Bearer ' + apiKey }, signal,
+          ...(cacheOnly ? { cache: 'only-if-cached', mode: 'same-origin' } : {}) });
+        if (signal.aborted) return;
+        const seconds = Number(response.headers.get('Retry-After'));
+        if (!cacheOnly && response.status === 429 && Number.isSafeInteger(seconds) && seconds > 0) {
+          const deadline = Date.now() + seconds * 1000;
+          function tick() {
+            if (signal.aborted) return;
+            const left = deadline - Date.now();
+            setWait(Math.max(0, Math.ceil(left / 1000)));
+            if (left > 0) timer = window.setTimeout(tick, Math.min(1000, left));
+            else void load();
+          }
+          tick();
+          return;
+        }
         if (!response.ok) {
           const body = await response.json().catch(() => null);
           throw Error(typeof body?.detail === 'string' ? body.detail : 'Fayl ochilmadi (' + response.status + ')');
         }
-        made = URL.createObjectURL(await response.blob());
-        setUrl(made);
-      })
-      .catch(cause => { if (!controller.signal.aborted) setError((cause as Error).message); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => { controller.abort(); if (made) URL.revokeObjectURL(made); };
-  }, [apiKey, bot, messageId, thumb, enabled]);
-  return { url, error, loading };
+        made = await read(response);
+        if (signal.aborted) { release?.(made); return; }
+        setData(made);
+      } catch (cause) {
+        if (signal.aborted) return;
+        if (!cacheOnly) setError((cause as Error).message);
+      }
+      setLoading(false);
+    }
+    void load();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      if (made !== undefined) release?.(made);
+    };
+  }, [apiKey, path, method, enabled, attempt, read, release, cacheOnly]);
+  return { data, error, loading, waiting: wait > 0 ? wait + ' s dan keyin qayta uriniladi' : '',
+    retry: () => setAttempt(value => value + 1) };
 }
 
-type Props = { apiKey: string; bot: string; messageId: string; media: Media };
+async function readFile(response: Response) {
+  const blob = await response.blob();
+  return { url: URL.createObjectURL(blob), mime: blob.type };
+}
+const releaseFile = (file: { url: string }) => URL.revokeObjectURL(file.url);
+function useFile(apiKey: string, bot: string, user: string, messageId: string, thumb: boolean, enabled: boolean, cacheOnly = false) {
+  const query = new URLSearchParams({ userId: user, ...(thumb ? { thumb: 'true' } : {}) });
+  const result = useMediaRequest(apiKey, '/bots/' + encodeURIComponent(bot) + '/media/' + messageId + '?' + query,
+    'GET', enabled, readFile, releaseFile, cacheOnly);
+  return { ...result, url: result.data?.url, mime: result.data?.mime ?? '' };
+}
+type Props = { apiKey: string; bot: string; user: string; messageId: string; media: Media; start?: boolean; loaded?: boolean };
 
 function FileError({ text }: { text: string }) {
   return <p className="media-error"><CircleAlert size={14}/>{text}</p>;
 }
 
-function AutoImage({ apiKey, bot, messageId, media, thumb = false }: Props & { thumb?: boolean }) {
-  const file = useFile(apiKey, bot, messageId, thumb, true);
+function ImageFile({ apiKey, bot, user, messageId, media, thumb = false, start = false, loaded = false }: Props & { thumb?: boolean }) {
+  const [open, setOpen] = useState(start);
+  const file = useFile(apiKey, bot, user, messageId, thumb, open || loaded, loaded && !open);
   const ratio = media.w && media.h ? media.w + ' / ' + media.h : undefined;
-  if (file.error) return <div className="media-missing" style={{ aspectRatio: ratio }}><ImageOff size={20}/><FileError text={file.error}/></div>;
-  if (!file.url) return <div className="media-loading" style={{ aspectRatio: ratio ?? '4 / 3' }}/>;
+  if (file.waiting) return <div className="media-missing" style={{ aspectRatio: ratio }}><small>{file.waiting}</small></div>;
+  if (file.error) return <div className="media-missing" style={{ aspectRatio: ratio }}>
+    <ImageOff size={20}/><FileError text={file.error}/>
+    <button className="quiet small" onClick={file.retry}>Qayta urinish</button>
+  </div>;
+  if (!file.url) return <div className="media-missing">
+    <button className="quiet small" disabled={open && file.loading} onClick={() => setOpen(true)}>
+      <Download size={14}/>{open ? 'Yuklanmoqda…' : media.type === 'sticker' ? 'Stikerni yuklash' : 'Rasmni yuklash'}
+    </button>
+  </div>;
   return <a href={file.url} target="_blank" rel="noreferrer"><img className="media-img" src={file.url} alt="Rasm" style={{ aspectRatio: ratio }}/></a>;
 }
 
-function OnDemand({ apiKey, bot, messageId, media, kind }: Props & { kind: 'video' | 'audio' | 'round' }) {
-  const [open, setOpen] = useState(false);
-  const file = useFile(apiKey, bot, messageId, false, open);
+function OnDemand({ apiKey, bot, user, messageId, media, kind, start = false }: Props & { kind: 'video' | 'audio' | 'round' }) {
+  const [open, setOpen] = useState(start);
+  const file = useFile(apiKey, bot, user, messageId, false, open);
   const label = kind === 'audio' ? (media.type === 'voice' ? 'Tinglash' : 'Eshitish') : 'Videoni ochish';
   const Icon = kind === 'audio' ? (media.type === 'voice' ? Mic : Music) : Video;
   if (file.url) {
@@ -140,29 +195,35 @@ function OnDemand({ apiKey, bot, messageId, media, kind }: Props & { kind: 'vide
     <span className="media-text">
       <strong>{media.type === 'audio' && media.title ? [media.performer, media.title].filter(Boolean).join(' — ') : mediaLabel(media)}</strong>
       <small>{[media.duration ? duration(media.duration) : '', bytes(media.size)].filter(Boolean).join(' · ')}</small>
+      {file.waiting && <small>{file.waiting}</small>}
       {file.error && <FileError text={file.error}/>}
     </span>
-    <button className="quiet small" disabled={file.loading} onClick={() => setOpen(true)}><Play size={13}/>{file.loading ? 'Yuklanmoqda…' : label}</button>
+    <button className="quiet small" disabled={file.loading} onClick={open ? file.retry : () => setOpen(true)}>
+      <Play size={13}/>{file.loading ? 'Yuklanmoqda…' : file.error ? 'Qayta urinish' : label}
+    </button>
   </div>;
 }
 
-function DocumentCard({ apiKey, bot, messageId, media }: Props) {
-  const [want, setWant] = useState(false);
-  const file = useFile(apiKey, bot, messageId, false, want);
-  useEffect(() => {
-    if (!want || !file.url) return;
-    const link = document.createElement('a');
-    link.href = file.url;
-    link.download = media.file_name || 'fayl';
-    link.click();
-    setWant(false);
-  }, [want, file.url, media.file_name]);
+function DocumentCard({ apiKey, bot, user, messageId, media, start = false }: Props) {
+  const [want, setWant] = useState(start);
+  const file = useFile(apiKey, bot, user, messageId, false, want);
+  if (file.url) return <div className="file-preview">
+    {file.mime.startsWith('image/') && <img className="media-img" src={file.url} alt={media.file_name || 'Rasm'}/>}
+    {file.mime.startsWith('audio/') && <audio className="media-audio" src={file.url} controls/>}
+    {file.mime.startsWith('video/') && <video className="media-video" src={file.url} controls playsInline/>}
+    <strong>{media.file_name || 'Fayl'}</strong>
+    {file.mime === 'application/pdf' && <a href={file.url} target="_blank" rel="noreferrer">PDFni ochish</a>}
+    <a href={file.url} download={media.file_name || 'fayl'}>Yuklab olish · {bytes(media.size)}</a>
+  </div>;
   return <div className="media-card">
     <span className="media-icon"><FileText size={18}/></span>
     <span className="media-text"><strong>{media.file_name || 'Fayl'}</strong>
       <small>{[bytes(media.size), media.mime].filter(Boolean).join(' · ')}</small>
+      {file.waiting && <small>{file.waiting}</small>}
       {file.error && <FileError text={file.error}/>}</span>
-    <button className="quiet small" disabled={file.loading} onClick={() => setWant(true)}><Download size={13}/>{file.loading ? '…' : 'Yuklab olish'}</button>
+    <button className="quiet small" disabled={file.loading} onClick={want ? file.retry : () => setWant(true)}>
+      <Download size={13}/>{file.loading ? 'Yuklanmoqda…' : file.error ? 'Qayta urinish' : 'Faylni yuklash'}
+    </button>
   </div>;
 }
 
@@ -175,14 +236,43 @@ function Simple({ icon, title, lines }: { icon: ReactNode; title: string; lines:
     <span className="media-text"><strong>{title}</strong>{lines.filter(Boolean).map((line, i) => <small key={i}>{line}</small>)}</span></div>;
 }
 
-export function MediaView(props: Props) {
+const readDetails = (response: Response): Promise<{ media_json: string; text: string | null }> => response.json();
+
+export function MessageAttachment({ apiKey, bot, message }: {
+  apiKey: string; bot: string;
+  message: { user_id: string; message_id: string; text: string | null; media_type: string | null;
+    media_json: string | null; media_loaded_at?: string | null };
+}) {
+  const [selected, setSelected] = useState(false);
+  const known = parseMedia(message.media_json);
+  const details = useMediaRequest(apiKey, '/bots/' + encodeURIComponent(bot) + '/messages/' + message.message_id +
+    '/load?userId=' + encodeURIComponent(message.user_id), 'POST', selected && !known, readDetails);
+  const media = known || parseMedia(details.data?.media_json);
+  if (media) return <>
+    <MediaView apiKey={apiKey} bot={bot} user={message.user_id} messageId={message.message_id} media={media} start={selected} loaded={Boolean(message.media_loaded_at)}/>
+    {!message.text && details.data?.text && <p>{details.data.text}</p>}
+  </>;
+  return <div className="media-card">
+    <span className="media-text"><strong>{mediaLabel(null, message.media_type)}</strong>
+      {details.waiting && <small>{details.waiting}</small>}
+      {details.error && <FileError text={details.error}/>}</span>
+    <button className="quiet small" disabled={details.loading} onClick={selected ? details.retry : () => setSelected(true)}>
+      <Download size={14}/>{details.loading ? 'Navbatda…' : details.error ? 'Qayta urinish' : 'Xabar va mediani yuklash'}
+    </button>
+  </div>;
+}
+
+function MediaView(props: Props) {
   const { media } = props;
   switch (media.type) {
     case 'photo':
-      return media.available === false ? <Simple icon={<ImageOff size={18}/>} title="Rasm" lines={['Telegram’da endi mavjud emas']}/> : <AutoImage {...props}/>;
+      return media.available === false ? <Simple icon={<ImageOff size={18}/>} title="Rasm" lines={['Telegram’da endi mavjud emas']}/> : <ImageFile {...props}/>;
     case 'sticker':
-      if (media.format === 'webp') return <div className="media-sticker"><AutoImage {...props}/></div>;
-      return <div className="media-sticker"><AutoImage {...props} thumb/></div>;
+      if (media.format === 'webm') return <OnDemand {...props} kind="video"/>;
+      if (media.format === 'tgs') return <div className="file-preview">
+        <ImageFile {...props} start={false} thumb/><DocumentCard {...props}/>
+      </div>;
+      return <div className="media-sticker"><ImageFile {...props}/></div>;
     case 'animation': return <OnDemand {...props} kind="video"/>;
     case 'video': return <OnDemand {...props} kind="video"/>;
     case 'video_note': return <OnDemand {...props} kind="round"/>;

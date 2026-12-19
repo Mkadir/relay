@@ -326,7 +326,7 @@ button.tile:hover { border-color: var(--accent-line); background: var(--raised) 
 .all-good { display: flex; gap: 8px; align-items: center; color: var(--good-text); font-size: 13px; padding: 4px 2px }
 
 /* Faollik grafigi */
-.legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted) }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted) }
 .legend span { display: inline-flex; align-items: center; gap: 6px }
 .legend i { display: block; width: 9px; height: 9px; border-radius: 2px; background: var(--violet) }
 .legend i.out { background: #3c4f6b }
@@ -340,6 +340,7 @@ button.tile:hover { border-color: var(--accent-line); background: var(--raised) 
 .bars > div:hover { background: #ffffff0a }
 .bars i { display: block; background: var(--violet) }
 .bars i.out { background: #3c4f6b; border-radius: 3px 3px 0 0 }
+.bars i.unknown, .legend i.unknown { background: var(--muted) }
 .ticks { display: flex; justify-content: space-between; padding: 8px 18px 14px; font-size: 11px; color: var(--subtle) }
 
 /* ── Suhbatlar ────────────────────────────────────────────── */
@@ -356,6 +357,8 @@ button.tile:hover { border-color: var(--accent-line); background: var(--raised) 
 .chips button:hover { color: var(--text); border-color: #3a4150 }
 .chips button[aria-pressed="true"] { border-color: var(--accent-line); background: var(--selected); color: #fff }
 .thread-list { overflow-y: auto; padding: 0 6px 12px; display: grid; gap: 1px; align-content: start }
+.pager { display: flex; justify-content: center; align-items: center; gap: 12px; font-size: 12px; color: var(--muted) }
+.threads .pager { margin-top: auto; border-top: 1px solid var(--line); padding: 8px 6px }
 .thread {
   display: flex; gap: 11px; align-items: flex-start; width: 100%; padding: 10px;
   border-radius: var(--r-sm); text-align: left; position: relative; transition: background .12s;
@@ -489,6 +492,15 @@ button.tile:hover { border-color: var(--accent-line); background: var(--raised) 
 .restore h2 { margin-bottom: 8px }
 .restore p { font-size: 13px; color: var(--muted); margin: 8px 0 12px }
 .restore progress { display: block; width: 100%; height: 7px; accent-color: var(--violet) }
+.restore-progress { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; font-size: 13px; margin-bottom: 6px }
+.restore-wait { color: var(--warn-text); background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: var(--r-xs); padding: 8px 10px; font-size: 13px }
+.restore-stats:not(:empty) { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 6px 10px; margin: 12px 0; font-size: 13px }
+.restore-stats dt { color: var(--muted) }
+.restore-stats dd { text-align: right }
+.restore-adaptive { margin-top: 12px; border-block: 1px solid var(--border); padding: 12px 0; font-size: 13px }
+.restore-adaptive details { margin-top: 8px }
+.restore-adaptive summary { color: var(--lavender); cursor: pointer }
+.restore-adaptive .restore-stats > div { display: contents }
 .token-form { display: grid; gap: 8px; max-width: 560px }
 .token-form .row { display: flex; gap: 8px } .token-form input { flex: 1 } .token-form small { font-size: 12px }
 
@@ -497,7 +509,7 @@ ul.log li { display: grid; grid-template-columns: 9px 150px 120px minmax(0, 1fr)
 ul.log li span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .log-dot { width: 8px; height: 8px; border-radius: 50% }
 .log-dot.connected { background: var(--good) }
-.log-dot.disconnected, .log-dot.error { background: var(--bad) }
+.log-dot.disconnected, .log-dot.error, .log-dot.worker_error { background: var(--bad) }
 .log-dot.flood_wait { background: var(--warn) }
 
 /* ── Foydalanuvchilar ─────────────────────────────────────── */
@@ -605,6 +617,32 @@ dialog label { margin-top: 6px }
 @keyframes pulse { 50% { opacity: .55 } }
 @media (prefers-reduced-motion: reduce) { .media-loading { animation: none } }
 .media-missing { display: grid; place-items: center; gap: 6px; padding: 20px; color: var(--muted) }
+.msg[aria-current="location"] .bubble { outline: 2px solid var(--violet); outline-offset: 3px }
+.file-preview { display: grid; gap: 6px; overflow-wrap: anywhere }
+.library-loaded { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px }
+.library-loaded input { width: auto }
+.library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 14px }
+.library-item { min-width: 0; padding: 16px; display: flex; flex-direction: column; gap: 14px }
+.library-item header { display: grid; gap: 4px; overflow-wrap: anywhere }
+.library-item header span, .library-item footer, .library-item footer a { display: flex; align-items: center; gap: 6px }
+.library-item header span, .library-item time { color: var(--muted); font-size: 12px }
+.library-item footer { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); flex-wrap: wrap; justify-content: space-between }
+.library-item .media-card { min-width: 0 }
+.library-item .media-missing { width: 100% }
+.library-item img, .library-item video { max-height: 260px; object-fit: contain }
+.library-item footer a { color: var(--lavender); font-size: 13px }
+.library-caption { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
+.archive-statistics .card-head { align-items: center }
+.archive-statistics .card-head p { margin: 4px 0 0; font-size: 12px }
+.archive-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; margin: 0; padding: 8px 18px 18px }
+.archive-totals dt, .archive-note { font-size: 12px; color: var(--muted) }
+.archive-totals dd { margin: 4px 0 0; font-size: 18px; font-variant-numeric: tabular-nums }
+.archive-totals dd small, .storage-size small { color: var(--muted); font-size: 12px; font-weight: normal }
+.storage-size { white-space: nowrap; font-variant-numeric: tabular-nums }
+.storage-size small { display: block }
+.archive-statistics caption { padding: 10px 16px; text-align: left; font-weight: 600 }
+.archive-statistics tfoot > tr > * { padding: 10px 14px; text-align: left; background: var(--raised); font-weight: 600 }
+.archive-note { margin: 10px 16px 16px }
 .media-sticker { width: 160px } .media-sticker .media-img { background: none }
 .media-card { display: flex; align-items: center; gap: 10px; min-width: 240px; padding: 8px; border-radius: var(--r-sm); background: #00000030 }
 .media-icon { width: 36px; height: 36px; border-radius: var(--r-xs); background: var(--selected); color: var(--lavender); display: grid; place-items: center; flex: none }
@@ -695,3 +733,17 @@ dialog label { margin-top: 6px }
 @media (prefers-reduced-motion: reduce) {
   *, *:before, *:after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important }
 }
+
+/* ── Sozlamalar ───────────────────────────────────────────── */
+.settings .card { max-width: 640px }
+.settings-form { display: grid; gap: 8px; padding: 4px 18px 18px }
+.settings-form > p.muted { font-size: 13px; margin-bottom: 8px }
+.settings-form label { margin-top: 8px }
+.settings-form > input { min-height: 40px }
+.settings-form small { font-size: 12px; line-height: 1.5 }
+.settings-form a { color: var(--lavender); display: inline-flex; align-items: center; gap: 3px }
+.settings-form p.error { margin: 6px 0 0 }
+.settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 10px }
+.settings-actions small { flex: 1 1 220px }
+.admin-block .icon[aria-current="page"] { background: var(--selected); color: var(--lavender) }
+p.error.banner { align-items: center; flex-wrap: wrap }

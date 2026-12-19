@@ -78,9 +78,9 @@ Hub ichidagi qismlar:
   `getDifference` chaqiradi, natijani navbatga qo'yadi, kursorni suradi.
   Moslashuvchan interval: diff to'la bo'lsa 0.25s, bo'sh bo'lsa 15-30s gacha cho'ziladi,
   har bot uchun tasodifiy siljish bilan (bir vaqtda urilmasin).
-- **Writer** — yagona yozuvchi. `asyncio.Queue` dan paket oladi, `executemany` bilan bitta
-  tranzaksiyada yozadi. Alohida ulanishda va `asyncio.to_thread` ichida ishlaydi, shunda
-  event loop bloklanmaydi.
+- **Writer** — har bir botda jonli oqim va tarix uchun alohida `asyncio.Queue` ishlatadi.
+  Jonli xabarlar va javoblar bir guruh ishchi oqimlarda, tarix va media esa boshqasida
+  yoziladi. Ikkala guruhning PostgreSQL ulanishlari alohida.
 - **Baza** — xabarlar, foydalanuvchilar, kursorlar, bo'shliqlar, outbox, metrikalar.
 - **Outbox worker** — chiquvchi xabarlar navbati, token-bucket limiter va FloodWait qayta
   urinishi bilan.
@@ -102,7 +102,7 @@ Hub ichidagi qismlar:
 
 | Muammo | Tuzatish |
 |---|---|
-| Sinxron SQLite event loop ichida — bitta bot hammasini to'xtatadi | Navbat + alohida writer, `to_thread` |
+| Sekin yozuv boshqa botlarni kutdiradi | Har botga ikki navbat, jonli oqim va tarixga alohida resurslar |
 | Har update uchun alohida tranzaksiya | Paketlab yozish (vaqt yoki hajm chegarasi bilan) |
 | Bitta ulanish o'qish va yozish uchun | Yozuvga bitta, o'qishga alohida ulanish |
 | Qat'iy 5 soniyalik interval | Moslashuvchan interval va siljish |
@@ -152,12 +152,12 @@ Bitta Python jarayoni, bitta event loop, to'rt xil vazifa:
 | Vazifa | Soni | Ish |
 |---|---|---|
 | Puller | har bot (va har kanal) uchun bitta | `getDifference` / `getChannelDifference`, kursor, moslashuvchan interval |
-| Writer | bitta | navbatdan paket oladi, bitta tranzaksiyada yozadi, `to_thread` ichida |
+| Writer | har bot uchun ikkita | jonli xabarlarni kursor bilan, tarix paketini tiklash hisoblagichlari bilan saqlaydi |
 | Outbox | har bot uchun bitta | chiquvchi xabarlar, token-bucket (~25/s global, 1/s har chat), FloodWait kutish |
 | Broadcaster | bitta | yangi yozuvlarni SSE obunachilariga tarqatadi |
 
-Qoida: Telegram'ga chaqiruv qiladigan hech bir vazifa bazaga to'g'ridan-to'g'ri yozmaydi.
-Hammasi navbat orqali Writer'ga boradi. Shunda event loop hech qachon disk kutmaydi.
+Bot uzilganda avval ishlab turgan vazifalar to'xtatiladi. Boshlangan tranzaksiyalar
+tugagach, navbatlar yopiladi. Qayta ulanishda saqlangan kursorlar ishlatiladi.
 
 ### 11.2 Ma'lumot modeli
 

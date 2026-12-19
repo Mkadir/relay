@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Search, X } from 'lucide-react';
-import { request, usePolling, type BotRow, type RelayEvent } from './api';
+import type { BotRow, RelayEvent } from './api';
+import { useHistoryFeed } from './useHistoryFeed';
 import { dateOf, timeOf, dayLabel, SkeletonRows, toast, useEscape } from './ui';
 import { previewOf, type Thread } from './Inbox';
 import { seconds } from './Overview';
@@ -36,22 +37,15 @@ export function Events({ apiKey, bots, openThread }: Props) {
   const [query, setQuery] = useState('');
   const [paused, setPaused] = useState(false);
   useEffect(() => { const t = window.setTimeout(() => setQuery(search.trim()), 250); return () => window.clearTimeout(t); }, [search]);
-  const [older, setOlder] = useState<RelayEvent[]>([]);
   const [selected, setSelected] = useState<RelayEvent | null>(null);
   const [copied, setCopied] = useState(false);
   const params = new URLSearchParams({ ...(bot ? { bot } : {}), ...(kind ? { kind } : {}), ...(dir ? { dir } : {}), ...(query ? { q: query } : {}) }).toString();
-  const feed = usePolling(signal => request<RelayEvent[]>(apiKey, '/events?limit=100&' + params, { signal }), [apiKey, params], paused ? 3600000 : 4000);
-  useEffect(() => { setOlder([]); setSelected(null); }, [params]);
+  const feed = useHistoryFeed<RelayEvent>(apiKey, '/events?' + params, 100, paused ? null : 4000,
+    last => new URLSearchParams({ before: last.at, before_id: String(last.id), before_source: last.source }));
+  const { rows } = feed;
+  const live = !paused && !feed.browsing;
+  useEffect(() => { setSelected(null); }, [params]);
   useEscape(Boolean(selected), () => setSelected(null));
-
-  const rows = [...(feed.data ?? []), ...older.filter(o => !feed.data?.some(e => e.source === o.source && e.id === o.id))];
-
-  async function loadOlder() {
-    const last = rows[rows.length - 1];
-    if (!last) return;
-    const more = await request<RelayEvent[]>(apiKey, '/events?limit=100&before=' + encodeURIComponent(last.at) + '&' + params);
-    setOlder(prev => [...prev, ...more]);
-  }
 
   async function copy() {
     if (!selected) return;
@@ -81,8 +75,9 @@ export function Events({ apiKey, bots, openThread }: Props) {
           </select></label>
         <label className="search grow-search"><Search size={15}/>
           <input aria-label="Hodisalarni qidirish" placeholder="Matn, foydalanuvchi yoki ID" value={search} onChange={e => setSearch(e.target.value)}/></label>
-        <button className={'live' + (paused ? ' paused' : '')} aria-pressed={!paused} onClick={() => setPaused(!paused)}
-          title={paused ? 'Jonli yangilanishni yoqish' : 'Jonli yangilanishni to‘xtatish'}><i/>{paused ? 'To‘xtatilgan' : 'Jonli'}</button>
+        <button className={'live' + (live ? '' : ' paused')} aria-pressed={live}
+          onClick={() => { if (feed.browsing) feed.latest(); setPaused(live); }}
+          title={live ? 'Jonli yangilanishni to‘xtatish' : 'Jonli yangilanishni yoqish'}><i/>{live ? 'Jonli' : feed.browsing ? 'Jonli rejimga qaytish' : 'To‘xtatilgan'}</button>
       </div>
       {feed.error && <p role="alert" className="error">{feed.error}</p>}
       <div className="card scroll-x">
@@ -102,11 +97,12 @@ export function Events({ apiKey, bots, openThread }: Props) {
             </tr>;
           })}</tbody>
         </table>
-        {!feed.data && <SkeletonRows rows={9} avatar={false}/>}
-        {feed.data && !rows.length && <p className="muted pad">
+        {!feed.loaded && !feed.error && <SkeletonRows rows={9} avatar={false}/>}
+        {feed.loaded && !rows.length && <p className="muted pad">
           {bot || kind || dir || query ? 'Bu filtrlarga mos hodisa yo‘q.' : 'Botlardan kelgan har bir update shu yerda ko‘rinadi.'}</p>}
       </div>
-      {rows.length >= 100 && <button className="quiet" onClick={() => void loadOlder()}>Eskiroqlarini yuklash</button>}
+      {feed.hasMore && <button className="quiet" disabled={feed.loading} onClick={() => void feed.loadOlder()}>
+        {feed.loading ? 'Yuklanmoqda…' : 'Eskiroqlarini yuklash'}</button>}
     </div>
 
     {selected && <aside className="drawer" aria-label="Hodisa tafsilotlari">

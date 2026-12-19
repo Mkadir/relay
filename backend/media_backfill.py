@@ -8,17 +8,19 @@ import asyncio
 import json
 import logging
 
-from telethon import errors, functions, types
+from telethon import functions, types
 
+from history_control import Deferred, FLOODS
+from history_restore import request_messages
 from media import describe
 
 log = logging.getLogger(__name__)
 
 
-async def backfill_media(client, store, writer, bot_id, sleep=asyncio.sleep, batch=100):
+async def backfill_media(client, store, writer, bot_id, sleep=asyncio.sleep, batch=100, *, control=None):
     while True:
-        rows = store.all("""
-            SELECT message_id FROM messages
+        rows = await asyncio.to_thread(store.all, """
+            SELECT id, message_id FROM messages
             WHERE bot_id = ? AND media_type IS NOT NULL AND media_json IS NULL
             ORDER BY id DESC LIMIT ?
         """, bot_id, batch)
@@ -27,8 +29,14 @@ async def backfill_media(client, store, writer, bot_id, sleep=asyncio.sleep, bat
             continue
         ids = [int(row["message_id"]) for row in rows]
         try:
-            result = await client(functions.messages.GetMessagesRequest([types.InputMessageID(i) for i in ids]))
-        except errors.FloodWaitError as exc:
+            if control is None:
+                result = await client(functions.messages.GetMessagesRequest([types.InputMessageID(i) for i in ids]))
+            else:
+                result = await request_messages(client, ids, control=control, source="backfill")
+        except Deferred as exc:
+            await sleep(exc.seconds)
+            continue
+        except FLOODS as exc:
             await sleep(exc.seconds + 1)
             continue
         except asyncio.CancelledError:
@@ -39,13 +47,15 @@ async def backfill_media(client, store, writer, bot_id, sleep=asyncio.sleep, bat
             continue
         found = {m.id: m for m in result.messages if not isinstance(m, types.MessageEmpty)}
 
-        def op(conn, ids=ids, found=found):
-            for message_id in ids:
-                details = describe(found.get(message_id)) or {"type": "unavailable"}
-                conn.execute("""
-                    UPDATE messages SET media_json = ?
-                    WHERE bot_id = ? AND message_id = ? AND media_json IS NULL
-                """, (json.dumps(details, ensure_ascii=False, default=str), bot_id, str(message_id)))
+        def op(conn, rows=rows, found=found):
+            updates = []
+            for row in rows:
+                details = describe(found.get(int(row["message_id"]))) or {"type": "unavailable"}
+                updates.append((json.dumps(details, ensure_ascii=False, default=str), row["id"], bot_id))
+            conn.executemany("""
+                UPDATE messages SET media_json = ?
+                WHERE id = ? AND bot_id = ? AND media_json IS NULL
+            """, updates)
 
         await writer.submit(op)
         await sleep(1)

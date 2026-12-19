@@ -36,6 +36,7 @@ def db_path(tmp_path, monkeypatch):
     monkeypatch.setenv("ENCRYPTION_KEY", "00" * 32)
     monkeypatch.setenv("TELEGRAM_API_ID", "")
     monkeypatch.setenv("TELEGRAM_API_HASH", "")
+    monkeypatch.setenv("DATABASE_URL", "")
     monkeypatch.setenv("DB_FILE", str(path))
     return path
 

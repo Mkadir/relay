@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, Plus, Search } from 'lucide-react';
 import { request, usePolling, type BotRow, type Overview as Data, type OverviewBot } from './api';
-import { ago, dateOf, fullDate, Loading, n, SkeletonTiles, staleMinutes, StatusBadge } from './ui';
+import { ago, dateOf, fullDate, Loading, n, SkeletonTiles, staleMinutes, StatusBadge, timeOf } from './ui';
+import { activitySlots } from './pages';
+import { ArchiveStatistics } from './ArchiveStatistics';
 
 const ranges = [{ hours: 1, label: '1 soat' }, { hours: 24, label: '24 soat' }, { hours: 168, label: '7 kun' }];
 
@@ -25,20 +27,9 @@ function alertsFor(bots: OverviewBot[]): Alert[] {
 }
 
 function buckets(data: Data, hours: number) {
-  const byDay = hours > 24;
-  const size = byDay ? 86400000 : 3600000;
-  const count = byDay ? Math.round(hours / 24) : hours;
-  const end = Math.floor(Date.now() / size) * size;
-  const slots = Array.from({ length: count }, (_, i) => ({ at: end - (count - 1 - i) * size, inn: 0, out: 0 }));
-  for (const row of data.activity) {
-    const at = Math.floor(dateOf(row.hour).getTime() / size) * size;
-    const slot = slots.find(item => item.at === at);
-    if (slot) { slot.inn += row.inn; slot.out += row.out; }
-  }
-  const max = Math.max(1, ...slots.map(slot => slot.inn + slot.out));
-  const label = (at: number) => byDay
-    ? fullDate(new Date(at))
-    : new Date(at).toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' });
+  const slots = activitySlots(data);
+  const max = Math.max(1, ...slots.map(slot => slot.inn + slot.out + slot.unknown));
+  const label = (at: string) => hours > 24 ? fullDate(dateOf(at)) : timeOf(dateOf(at));
   return { slots, max, label, ticks: [slots[0], slots[Math.floor(slots.length / 2)], slots[slots.length - 1]].filter(Boolean) };
 }
 
@@ -89,8 +80,8 @@ export function Overview({ apiKey, bots, openBot, addBot, search, openInbox }: P
     {error && <p role="alert" className="error">{error}</p>}
     {!data ? <><SkeletonTiles/><Loading/></> : <>
       <div className="tiles">
-        <div className="tile"><span>Xabarlar, {range}</span><strong>{n(data.totals.messages)}</strong><small>barcha botlar bo‘yicha</small></div>
-        <div className="tile"><span>Faol foydalanuvchilar</span><strong>{n(data.totals.active_users)}</strong><small>{n(data.totals.new_users)} tasi yangi</small></div>
+        <div className="tile"><span>Xabarlar, {range}</span><strong>{n(data.totals.messages)}</strong><small>{scope ? data.bots[0]?.name : 'barcha botlar bo‘yicha'}</small></div>
+        <div className="tile" title="Davr ichida xabar yozgan har bir odam bir marta hisoblanadi"><span>Faol foydalanuvchilar</span><strong>{n(data.totals.active_users)}</strong><small>{n(data.totals.new_users)} tasi yangi</small></div>
         <button className={'tile' + (data.totals.unanswered ? ' warn' : '')} onClick={openInbox}>
           <span>Javobsiz suhbatlar</span><strong>{n(data.totals.unanswered)}</strong>
           <small>{data.totals.unanswered ? 'ochish uchun bosing' : 'hammasiga javob berilgan'}</small></button>
@@ -129,15 +120,19 @@ export function Overview({ apiKey, bots, openBot, addBot, search, openInbox }: P
 
       {chart && <section className="card">
         <div className="card-head"><h2>Faollik</h2>
-          <div className="legend"><span><i className="in"/>Kiruvchi</span><span><i className="out"/>Chiquvchi</span></div></div>
+          <div className="legend"><span><i className="in"/>Kiruvchi</span><span><i className="out"/>Chiquvchi</span>
+            {chart.slots.some(s => s.unknown) && <span><i className="unknown"/>Noma’lum</span>}</div></div>
         <div className="bars" role="img" aria-label={'Xabarlar soni, ' + range}>
-          {chart.slots.map(slot => <div key={slot.at} title={chart.label(slot.at) + ': ' + slot.inn + ' kiruvchi, ' + slot.out + ' chiquvchi'}>
+          {chart.slots.map(slot => <div key={slot.start} title={chart.label(slot.start) + ' – ' + chart.label(slot.end) + ' · ' +
+            slot.inn + ' kiruvchi, ' + slot.out + ' chiquvchi' + (slot.unknown ? ', ' + slot.unknown + ' noma’lum' : '')}>
+            <i className="unknown" style={{ height: (slot.unknown / chart.max) * 100 + '%' }}/>
             <i className="out" style={{ height: (slot.out / chart.max) * 100 + '%' }}/>
             <i className="in" style={{ height: (slot.inn / chart.max) * 100 + '%' }}/>
           </div>)}
         </div>
-        <div className="ticks num">{chart.ticks.map(slot => <span key={slot.at}>{chart.label(slot.at)}</span>)}</div>
+        <div className="ticks num">{chart.ticks.map(slot => <span key={slot.start}>{chart.label(slot.start)}</span>)}</div>
       </section>}
     </>}
+    <ArchiveStatistics apiKey={apiKey}/>
   </div>;
 }

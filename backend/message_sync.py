@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from telethon import errors, functions, types
 from telethon.extensions import BinaryReader
 
-from store import record_event, upsert_private
+from store import db_timestamp, payload_hash, record_event, upsert_private
 
 log = logging.getLogger(__name__)
 SCOPE = "common"
@@ -25,17 +25,22 @@ FAILURES_BEFORE_ALERT = 3
 CURRENT_DELAY = {}  # bot_id -> seconds until the next getDifference, for the panel
 
 
-def save_private(conn, bot_id, message, contact=None, input_chat=None, sender=None):
-    if not isinstance(message, (types.Message, types.MessageService)) or not isinstance(message.peer_id, types.PeerUser):
-        return
-    user_id = message.peer_id.user_id
-    # Outgoing messages have the bot as sender. The dialog peer is the customer.
+def private_contact(user_id, contact, input_chat=None):
     user = contact if isinstance(contact, types.User) and contact.id == user_id else None
     access_hash = None
     if isinstance(input_chat, types.InputPeerUser) and input_chat.user_id == user_id:
         access_hash = input_chat.access_hash
     elif user and not user.min:
         access_hash = user.access_hash
+    return user, access_hash
+
+
+def save_private(conn, bot_id, message, contact=None, input_chat=None, sender=None):
+    if not isinstance(message, (types.Message, types.MessageService)) or not isinstance(message.peer_id, types.PeerUser):
+        return
+    # Outgoing messages have the bot as sender. The dialog peer is the customer.
+    user_id = message.peer_id.user_id
+    user, access_hash = private_contact(user_id, contact, input_chat)
     upsert_private(conn, bot_id, str(user_id), user, access_hash, message, sender)
 
 
@@ -72,31 +77,40 @@ def archived_cursor(store, bot_id):
     return None
 
 
-async def load_cursor(client, store, bot_id):
-    row = store.one("SELECT pts, qts, date FROM cursors WHERE bot_id=? AND scope=?", bot_id, SCOPE)
-    if row:
-        return row["pts"], row["qts"], row["date"]
-    current = await client(functions.updates.GetStateRequest())
-    archived = archived_cursor(store, bot_id)
-    if archived:
-        pts, date = archived
-        return pts, current.qts, date
-    return current.pts, current.qts, int(current.date.timestamp())
+async def load_cursor(client, store, writer, bot_id):
+    def checkpoint(conn):
+        return conn.execute("SELECT pts, qts, date FROM cursors WHERE bot_id=? AND scope=?",
+                            (bot_id, SCOPE)).fetchone()
+
+    # Read and advance through the live queue. Neither needs a connection
+    # from the reporting pool, even while every bot is importing history.
+    row = await writer.submit(checkpoint)
+    if row is None:
+        current = await client(functions.updates.GetStateRequest())
+        archived = await asyncio.to_thread(archived_cursor, store, bot_id)
+        pts, date = archived or (current.pts, int(current.date.timestamp()))
+        # A failed first diff must retry from this checkpoint, not a later GetState.
+        # If another puller already saved a cursor, use the one that won the race.
+        await writer.submit(lambda conn: conn.execute("""
+            INSERT INTO cursors (bot_id, scope, pts, qts, date)
+            VALUES (?, ?, ?, ?, ?) ON CONFLICT(bot_id, scope) DO NOTHING
+        """, (bot_id, SCOPE, pts, current.qts, date)))
+        row = await writer.submit(checkpoint)
+    return row["pts"], row["qts"], row["date"]
 
 
 def store_update(conn, bot_id, update):
     kind, payload = type(update).__name__, bytes(update)
     payload_json = json.dumps(update.to_dict(), default=str, ensure_ascii=False)
     conn.execute("""
-        INSERT INTO updates (bot_id, kind, payload, payload_json)
-        SELECT ?, ?, ?, ? WHERE NOT EXISTS (
-            SELECT 1 FROM updates WHERE bot_id=? AND kind=? AND payload=?
-        )
-    """, (bot_id, kind, payload, payload_json, bot_id, kind, payload))
+        INSERT INTO updates (bot_id, kind, payload, payload_json, payload_hash)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(bot_id, payload_hash) DO NOTHING
+    """, (bot_id, kind, payload, payload_json, payload_hash(payload)))
 
 
-async def pull_once(client, store, writer, bot_id):
-    pts, qts, date = await load_cursor(client, store, bot_id)
+async def pull_once(client, store, writer, bot_id, *, control=None):
+    pts, qts, date = await load_cursor(client, store, writer, bot_id)
     diff = await client(functions.updates.GetDifferenceRequest(
         pts=pts, date=datetime.fromtimestamp(date, timezone.utc), qts=qts,
     ))
@@ -126,8 +140,12 @@ async def pull_once(client, store, writer, bot_id):
         for update in others:
             store_update(conn, bot_id, update)
             if isinstance(update, types.UpdateBotStopped):
-                conn.execute("UPDATE users SET blocked_at = ? WHERE bot_id = ? AND user_id = ?",
-                             (update.date.isoformat() if update.stopped else None, bot_id, str(update.user_id)))
+                # The contact may arrive later through historical import. Its
+                # profile upsert preserves this independently observed state.
+                conn.execute("""
+                    INSERT INTO users (bot_id, user_id, blocked_at) VALUES (?, ?, ?)
+                    ON CONFLICT(bot_id, user_id) DO UPDATE SET blocked_at = excluded.blocked_at
+                """, (bot_id, str(update.user_id), db_timestamp(conn, update.date) if update.stopped else None))
         if gap:
             conn.execute("""
                 INSERT INTO gaps (bot_id, scope, from_pts, to_pts, reason)
@@ -141,6 +159,14 @@ async def pull_once(client, store, writer, bot_id):
         """, (bot_id, SCOPE, *new))
 
     await writer.submit(op)
+    if control is not None:
+        control.media.committed(messages, others)
+        # Check only after the live transaction commits. A late incoming
+        # message temporarily yields background capacity to the live poller.
+        now = datetime.now(timezone.utc).timestamp()
+        if gap or any(not getattr(m, "out", False) and getattr(m, "date", None)
+                      and now - m.date.timestamp() > 8 for m in messages):
+            control.recover_at = control.clock() + 10
     return kind
 
 
@@ -152,14 +178,17 @@ async def mark_bot(writer, bot_id, status, error):
         log.warning("Could not record status for %s (%s)", bot_id, type(exc).__name__)
 
 
-async def reconcile(client, store, writer, bot_id, rng=None, sleep=asyncio.sleep):
+async def reconcile(client, store, writer, bot_id, rng=None, sleep=asyncio.sleep, *, control=None):
     rng = rng or random.Random()
     delay = 1.0
     failures = 0
     while True:
         flood = 0
+        if control is not None:
+            control.live_busy = True
+            started = control.clock()
         try:
-            kind = await pull_once(client, store, writer, bot_id)
+            kind = await pull_once(client, store, writer, bot_id, control=control)
         except errors.FloodWaitError as exc:
             kind, flood = "error", exc.seconds
             await writer.submit(lambda c: record_event(c, bot_id, "flood_wait", f"getDifference · {exc.seconds} s"))
@@ -180,4 +209,7 @@ async def reconcile(client, store, writer, bot_id, rng=None, sleep=asyncio.sleep
             failures = 0
         delay = next_delay(delay, kind)
         CURRENT_DELAY[bot_id] = max(flood, delay)
-        await sleep(max(flood, jitter(delay, rng)))
+        wait = max(flood, jitter(delay, rng))
+        if control is not None:
+            control.live_finished(kind, wait, slow=control.clock() - started > 3)
+        await sleep(wait)

@@ -6,6 +6,10 @@ stored; `has_file` marks media the panel can fetch on demand.
 """
 from telethon.tl import types
 
+# Matches the Telegram classes for downloadable attachments, including legacy
+# rows that have not yet been described.
+FILE_TYPES_SQL = "('MessageMediaPhoto','MessageMediaDocument')"
+
 
 def _text(value):
     return getattr(value, "text", value) if value is not None else None
