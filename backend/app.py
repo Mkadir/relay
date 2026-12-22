@@ -25,6 +25,7 @@ from telethon.tl.types import InputPeerUser
 import broadcasts
 import archive_stats
 import history_restore
+import server_metrics
 from history_control import Deferred, FLOODS
 import outbox
 import views
@@ -64,6 +65,7 @@ async def lifespan(application):
         listeners.api_hash = listeners.unseal(saved["telegram_api_hash"])
     application.state.store = store
     application.state.listeners = listeners
+    application.state.server_monitor = server_metrics.ServerMonitor()
     application.state.admin_key = admin_key.encode()
     try:
         for row in store.all("SELECT id, token_enc FROM bots WHERE telegram_id IS NULL"):
@@ -556,6 +558,7 @@ async def send(bot_id: str, data: Outgoing):
 
 
 api.include_router(views.router)
+api.include_router(server_metrics.router)
 api.include_router(archive_stats.router)
 api.include_router(broadcasts.router)
 app.include_router(api)

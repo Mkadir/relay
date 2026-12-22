@@ -38,6 +38,7 @@ class Panel(unittest.TestCase):
         self.media, self.downloads = {}, []
         self.details, self.report, self.refreshes = [], None, 0
         self.report_reads, self.library_queries = 0, []
+        self.metric_reads, self.metric_error = 0, False
         self.old_page, self.event_calls = None, 0
         self.page.on("pageerror", lambda exc: self.errors.append(str(exc)))
         self.page.route("**/*", self.respond)
@@ -76,6 +77,19 @@ class Panel(unittest.TestCase):
             data = {"unanswered": 201}
         elif path == "/settings":
             data = {"telegram": {"source": "env"}}
+        elif path == "/server/metrics":
+            self.assertEqual(req.headers.get("authorization"), "Bearer test")
+            self.metric_reads += 1
+            if self.metric_error:
+                return route.fulfill(status=503, json={"detail": "O‘lchov olinmadi"})
+            at = int(NOW.timestamp() * 1000) + self.metric_reads * 5000
+            cpu = 12 if self.metric_reads == 1 else 28
+            data = {"host": {"os": "Ubuntu", "architecture": "x86_64", "cpu_model": "Test CPU", "logical_cpus": 4},
+                    "measured_at": at, "uptime_seconds": 89000, "cpu_percent": cpu,
+                    "cpu_history": [{"at": at, "age": 0, "percent": cpu}],
+                    "memory": {"total": 8 * 2**30, "available": 6 * 2**30, "used": 2 * 2**30},
+                    "disk": {"total": 48 * 2**30, "used": 14 * 2**30, "available": 32 * 2**30, "reserved": 2 * 2**30},
+                    "network": {"rx_bytes_per_second": 1000, "tx_bytes_per_second": 500}}
         elif path == "/statistics":
             self.report_reads += 1
             data = {"snapshot": self.report}
@@ -305,6 +319,28 @@ class Panel(unittest.TestCase):
         expect(p.locator("img.media-img")).to_have_js_property("naturalWidth", 1)
         self.assertEqual(self.details, [100, 100])
         self.assertEqual(self.downloads, [100, 100])
+
+    def test_server_monitor_refreshes_recovers_and_fits_mobile(self):
+        p = self.page
+        monitor = p.get_by_role("region", name="Server holati")
+        expect(monitor).to_contain_text("32 GiB")
+        expect(monitor.get_by_role("img")).to_have_accessible_name("Oxirgi 60 soniyadagi CPU yuklamasi, hozir 12%")
+        self.metric_error = True
+        p.clock.fast_forward(5500)
+        expect(monitor).to_contain_text("Aloqa uzildi")
+        expect(monitor).to_contain_text("32 GiB")
+        self.metric_error = False
+        p.clock.fast_forward(5500)
+        expect(monitor.get_by_role("img")).to_have_accessible_name("Oxirgi 60 soniyadagi CPU yuklamasi, hozir 28%")
+        expect(monitor).to_contain_text("Jonli")
+        self.assertEqual((self.report_reads, self.refreshes), (1, 0))
+        p.set_viewport_size({"width": 360, "height": 780})
+        monitor.scroll_into_view_if_needed()
+        self.assertTrue(monitor.evaluate("(e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth"))
+        self.nav("Media fayllar")
+        reads = self.metric_reads
+        p.clock.fast_forward(15000)
+        self.assertEqual(reads, self.metric_reads)
 
     def test_manual_snapshot_stays_fixed_on_poll_navigation_and_reload(self):
         p = self.page

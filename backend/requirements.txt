@@ -5,3 +5,4 @@ cryptography>=44
 python-dotenv>=1,<2
 psycopg[binary]>=3.2,<4
 psycopg-pool>=3.2,<4
+psutil>=6,<8
