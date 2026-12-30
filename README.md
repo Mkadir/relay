@@ -48,7 +48,7 @@ Barcha botlarda yangi xabarlar va panelda fayl ochish tarixni tiklashdan ustun t
 Har bir bot yangi xabar bazaga yozilgandan keyin rasm, video, audio va hujjatni yuklash
 uchun Telegram bergan ma’lumotni tezkor xotirada bir soatgacha ishlatadi. Jonli xabarlar
 va avval ochilgan eski fayllar uchun alohida 512 tadan joy ajratiladi. Ulanish uzilganda
-bu ma’lumotlar tozalanadi. Faylning o‘zi faqat panel so‘raganda yuklanadi.
+bu ma’lumotlar tozalanadi. Kiruvchi shaxsiy fayllarni fon navbati yuklaydi. Panel faylni alohida so‘rashi ham mumkin.
 
 Shu sababli yangi faylni ochish uchun odatda `messages.getMessages` kerak bo‘lmaydi.
 Havola eskirsa yoki topilmasa, bir vaqtda so‘ralgan xabarlar birlashtiriladi. Telegram
@@ -59,7 +59,31 @@ Fayl yuklanayotganda shu botning fon vazifalari keyingi so‘rovni kutib turadi.
 “Media fayllar” bo‘limi arxivdagi biriktirmalarni barcha botlardan yig‘adi. “Xabarni chatda
 ochish” havolasi aniq xabar va yonidagi yozishmalarni ochadi. “Faqat Relay yuklaganlar”
 filtri ushbu versiyadan boshlab Relay to‘liq yuklagan fayllarni ko‘rsatadi. Fayl mazmuni
-Telegram’dan olinadi, bazada birinchi muvaffaqiyatli yuklash vaqti saqlanadi.
+avval diskdagi arxivdan qidiriladi. Bazada birinchi muvaffaqiyatli yuklash vaqti saqlanadi.
+
+### Yuklamalar
+
+`#/downloads` sahifasida umumiy yoki bitta bot uchun pauza, parallel yuklash chegarasi,
+tezlik (MiB/s), fayl hajmi (MiB), fayl turlari va eski fayllar jadvalini sozlang.
+Botga berilgan 1–10 oralig‘idagi vazn uning navbatdagi ulushiga ta’sir qiladi.
+Umumiy cheklovlar barcha botlarda amal qiladi. Bir xil boshlanish va tugash soati
+kun bo‘yi ishlashni bildiradi. Jadval server vaqti bilan ishlaydi va yangi fayllarga tegmaydi.
+
+- Yangi (24 soatgacha) va eski fayllar alohida, har birida avval kelgan fayl oldin olinadi.
+  “Oldinga olish” navbatdagi faylga ustuvorlik beradi. Telegram kutish muddatlari saqlanadi.
+- Avtomatik rejim 2 ta parallel yuklashdan boshlanadi. Tezlik, CPU, RAM, diskdagi bo‘sh joy,
+  Telegram kutishlari va jonli so‘rovlar hisobga olinadi. Standart yuqori chegara 16,
+  sozlanadigan eng katta qiymat 128. Qat’iy ketma-ketlik uchun parallel chegarani 1 qiling.
+- Sozlamalar `settings` jadvalida, navbat `messages` jadvalida saqlanadi. Filtr o‘zgarsa,
+  avval filtrlangan fayllar qayta tekshiriladi. Yuklangan nusxalar o‘chirilmaydi.
+- Hujjatlar 512 KiB bloklarda davom etadi. Bir sutka yozilmagan vaqtinchalik fayllar
+  tozalanadi. Rasmlar qayta yuklanadi. Pauza yangi ishlarni to‘xtatadi, joriy hujjat
+  blok chegarasida to‘xtaydi. Rasmlar tugashi mumkin. Tezlik chegarasi o‘rtacha qiymat.
+- SHA-256 bir xil bo‘lsa, fayl tizimi qo‘llaydigan joyda qattiq havola yaratiladi.
+  Bu diskni tejaydi. Telegram’dan har bir nusxa yuklab tekshiriladi.
+- Bitta backend jarayoni barcha botlarni boshqaradi. Birinchi ishga tushishda yangi
+  ustunlar va indekslar avtomatik yaratiladi. Katta bazada bunga vaqt ajrating.
+  Panel statistikasi har 4 soniyada yangilanadi.
 
 Bosh sahifadagi “Statistikani yangilash” tugmasi butun arxiv bo‘yicha hisoblaydi. Keyingi
 hisobgacha barcha operatorlar bazada saqlangan bitta hisobotni ko‘radi. Unda botlar,

@@ -747,3 +747,15 @@ dialog label { margin-top: 6px }
 .settings-actions small { flex: 1 1 220px }
 .admin-block .icon[aria-current="page"] { background: var(--selected); color: var(--lavender) }
 p.error.banner { align-items: center; flex-wrap: wrap }
+
+.transfers .card { padding: 18px }
+.transfers h2 { font-size: 16px; margin: 0 0 12px }
+.transfer-stats { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(145px,100%),1fr)); gap: 12px }
+.transfer-stats strong { display: block; font-size: 21px; margin-top: 6px; font-variant-numeric: tabular-nums }
+.transfer-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 8px 0 }
+.transfer-row + .transfer-row { border-top: 1px solid var(--border) }
+.transfer-row b { margin-right: auto; font-weight: 500; overflow-wrap: anywhere }
+.transfer-row progress { accent-color: var(--violet); max-width: 100% }
+.transfers form { margin-top: 16px }
+.transfers input[type=number] { width: 100%; margin-top: 6px }
+.transfers select { max-width: 100% }

@@ -1,6 +1,6 @@
 export type Thread = { bot: string; user: string; message?: string };
 export type Page =
-  | { name: 'overview' | 'events' | 'users' | 'send' | 'settings' | 'media' }
+  | { name: 'overview' | 'events' | 'users' | 'send' | 'settings' | 'media' | 'downloads' }
   | { name: 'inbox'; thread?: Thread | null }
   | { name: 'bot'; id: string };
 
@@ -25,6 +25,6 @@ export function pageFromHash(hash: string): Page {
     }
     return { name };
   }
-  if (name === 'media' || name === 'events' || name === 'users' || name === 'send' || name === 'settings') return { name };
+  if (name === 'downloads' || name === 'media' || name === 'events' || name === 'users' || name === 'send' || name === 'settings') return { name };
   return { name: 'overview' };
 }

@@ -5,6 +5,8 @@ import math
 import os
 import re
 import sqlite3
+import time
+from downloads import Policy, snapshot
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from secrets import compare_digest
@@ -414,7 +416,7 @@ async def media_file(bot_id: str, message_id: int, thumb: bool = False, userId: 
                     "Cache-Control": "private, max-age=86400", "Vary": "Authorization", "X-Media-Source": "archive",
                     "Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff",
                     "Content-Security-Policy": "sandbox"})
-            app.state.store.write("UPDATE messages SET archive_mime=NULL, archive_retry_at=0 WHERE id=?", row["id"])
+            app.state.store.write("UPDATE messages SET archive_mime=NULL, archive_hash=NULL, archive_done=NULL, archive_retry_at=0 WHERE id=?", row["id"])
         return None
 
     local = await asyncio.to_thread(archived)
@@ -558,6 +560,65 @@ async def send(bot_id: str, data: Outgoing):
 api.include_router(views.router)
 api.include_router(archive_stats.router)
 api.include_router(broadcasts.router)
+@api.get("/downloads")
+async def downloads(bot: str = ""):
+    archive = app.state.listeners.file_archive
+    scheduler = archive.scheduler
+    result = await asyncio.to_thread(snapshot, app.state.store, archive.root, bot)
+    scheduler.sample()
+    active = list(scheduler.active.values())
+    result["queue"] = [r for r in result["queue"] if r["id"] not in scheduler.active]
+    return dict(**result, active=active, speed=scheduler.speed, capacity=scheduler.capacity,
+                policy=scheduler.policy(bot), globalPaused=scheduler.policy("").paused,
+                waits={k: round(v-time.monotonic()) for k, v in archive.blocked_until.items()
+                       if v > time.monotonic()})
+
+
+@api.post("/downloads/settings")
+async def download_settings(policy: Policy, bot: str = ""):
+    store = app.state.store
+    if bot and not await asyncio.to_thread(store.one, "SELECT id FROM bots WHERE id=?", bot):
+        raise HTTPException(404, "Bot topilmadi")
+    scheduler = app.state.listeners.file_archive.scheduler
+    previous = scheduler.policy(bot)
+
+    def persist():
+        with store.session() as conn, conn:
+            conn.execute("""INSERT INTO settings(key,value) VALUES(?,?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP""",
+                ("downloads:" + bot, policy.model_dump_json()))
+            if previous.excluded != policy.excluded or previous.max_mib != policy.max_mib:
+                conn.execute("""UPDATE messages SET archive_error=NULL,archive_retry_at=0
+                    WHERE archive_error='Filtered' AND archive_mime IS NULL""" +
+                    (" AND bot_id=?" if bot else ""), (bot,) if bot else ())
+
+    await asyncio.to_thread(persist)
+    scheduler.policies[bot] = policy
+    scheduler.deadlines.pop(bot, None)
+    scheduler.capacity = min(scheduler.capacity, scheduler.ceiling)
+    scheduler.wake.set()
+    return policy
+
+
+@api.post("/downloads/{row_id}/promote")
+async def promote_download(row_id: int):
+    archive = app.state.listeners.file_archive
+    if row_id in archive.scheduler.active:
+        raise HTTPException(409, "Fayl yuklanmoqda")
+    def promote():
+        store = app.state.store
+        with store.session() as conn, conn:
+            return conn.execute(f"""UPDATE messages SET archive_priority=1,
+                archive_retry_at=CASE WHEN archive_error IS NOT NULL AND archive_error<>'FloodWait'
+                                      THEN 0 ELSE archive_retry_at END
+                WHERE id=? AND direction='in' AND (chat_id=user_id OR chat_id IS NULL)
+                AND media_type IN {FILE_TYPES_SQL} AND archive_mime IS NULL
+                AND archive_retry_at IS NOT NULL RETURNING id""", (row_id,)).fetchone()
+    if not await asyncio.to_thread(promote):
+        raise HTTPException(409, "Fayl navbatda yo‘q")
+    return {"ok": True}
+
+
 app.include_router(api)
 
 if __name__ == "__main__":

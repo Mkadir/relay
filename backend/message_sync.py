@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from telethon import errors, functions, types
 from telethon.extensions import BinaryReader
 
-from store import payload_hash, record_event, upsert_private
+from store import db_timestamp, payload_hash, record_event, upsert_private
 
 log = logging.getLogger(__name__)
 SCOPE = "common"

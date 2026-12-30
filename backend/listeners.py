@@ -26,8 +26,15 @@ class IdentityMismatch(Exception):
     """The token logged in as a different bot than the one it is stored for."""
 
 
+class RelayClient(TelegramClient):
+    @TelegramClient.flood_sleep_threshold.getter
+    def flood_sleep_threshold(self):
+        # Archive/history RPCs report waits without changing concurrent live calls.
+        return 0 if history_rpc.get() is self else super().flood_sleep_threshold
+
+
 class Listeners:
-    def __init__(self, store, api_id, api_hash, key, client_factory=TelegramClient, writer=None, sleep=asyncio.sleep):
+    def __init__(self, store, api_id, api_hash, key, client_factory=RelayClient, writer=None, sleep=asyncio.sleep):
         self.store = store
         self.api_id = api_id
         self.api_hash = api_hash
@@ -37,7 +44,7 @@ class Listeners:
         self.adaptive_ids = {key.strip() for key in os.getenv("HISTORY_ADAPTIVE_BOT_IDS", "").split(",")
                              if key.strip()}
         self.controls = {}
-        self.file_archive = FileArchive()
+        self.file_archive = FileArchive(store)
         self.client_factory = client_factory
         self.live_writes = WriterPool(store, "live")
         self.background_writes = WriterPool(store, "history", max_batch=1)

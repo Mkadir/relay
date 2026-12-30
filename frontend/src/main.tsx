@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, ArrowRight, Eye, EyeOff, Images, LayoutGrid, LogOut, MessagesSquare, Plus, Send, Settings as SettingsIcon, Users as UsersIcon, X } from 'lucide-react';
+import { Download, Activity, ArrowRight, Eye, EyeOff, Images, LayoutGrid, LogOut, MessagesSquare, Plus, Send, Settings as SettingsIcon, Users as UsersIcon, X } from 'lucide-react';
 import { request, usePolling, type BotRow, type Settings } from './api';
 import { Overview } from './Overview';
 import { Inbox, type Thread } from './Inbox';
@@ -9,6 +9,7 @@ import { BotPage } from './BotPage';
 import { Users } from './Users';
 import { SendPage, type Picked, type SendDraft } from './Send';
 import { SettingsPage } from './Settings';
+import { Downloads } from './Downloads';
 import { MediaLibrary } from './MediaLibrary';
 import { pageFromHash, pageHash, type Page } from './navigation';
 import { statusLabel, toast, Toasts } from './ui';
@@ -134,6 +135,7 @@ function App() {
     { key: 'overview', label: 'Umumiy ko‘rinish', short: 'Umumiy', Icon: LayoutGrid },
     { key: 'inbox', label: 'Suhbatlar', short: 'Suhbat', Icon: MessagesSquare },
     { key: 'media', label: 'Media fayllar', short: 'Media', Icon: Images },
+    { key: 'downloads', label: 'Yuklamalar', short: 'Yuklash', Icon: Download },
     { key: 'users', label: 'Foydalanuvchilar', short: 'Odamlar', Icon: UsersIcon },
     { key: 'events', label: 'Hodisalar', short: 'Hodisa', Icon: Activity },
     { key: 'send', label: 'Yuborish', short: 'Yuborish', Icon: Send },
@@ -170,6 +172,7 @@ function App() {
         <button className="link-btn" onClick={() => setPage({ name: 'settings' })}>Sozlamalarni ochish</button></p>}
       {page.name === 'overview' && <Overview apiKey={apiKey} bots={list} openBot={id => setPage({ name: 'bot', id })} addBot={openAdd}
         search={findUsers} openInbox={openInbox}/>}
+      {page.name === 'downloads' && <Downloads apiKey={apiKey} bots={list}/>}
       {page.name === 'media' && <MediaLibrary apiKey={apiKey} bots={list}/>}
       {page.name === 'users' && <Users apiKey={apiKey} bots={list} initialQuery={userQuery} openThread={openThread} compose={compose}/>}
       {page.name === 'send' && <SendPage apiKey={apiKey} bots={list} draft={draft} clearDraft={() => setDraft(null)}/>}

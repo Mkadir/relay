@@ -495,6 +495,20 @@ class Store:
                            ON messages(bot_id, message_id)""")
 
     def _additional_indexes(self):
+        for name, kind in (("archive_error", "TEXT"), ("archive_attempts", "INTEGER DEFAULT 0"),
+                           ("archive_hash", "TEXT"), ("archive_priority", "INTEGER DEFAULT 0"),
+                           ("archive_done", "DOUBLE PRECISION")):
+            if self.is_postgres:
+                self.db.execute(f"ALTER TABLE messages ADD COLUMN IF NOT EXISTS {name} {kind}")
+            else:
+                self.add_column("messages", name, kind)
+        self.db.execute("CREATE INDEX IF NOT EXISTS archive_waits ON messages(archive_retry_at) WHERE archive_error='FloodWait'")
+        self.db.execute("CREATE INDEX IF NOT EXISTS archive_filtered ON messages(bot_id) WHERE archive_error='Filtered'")
+        self.db.execute("CREATE INDEX IF NOT EXISTS archive_digest ON messages(archive_hash) WHERE archive_hash IS NOT NULL")
+        self.db.execute("CREATE INDEX IF NOT EXISTS archive_recent ON messages(archive_done) WHERE archive_done IS NOT NULL")
+        self.db.execute(f"""CREATE INDEX IF NOT EXISTS archive_fifo ON messages(bot_id,archive_priority DESC,received_at,id)
+                           WHERE direction='in' AND media_type IN {FILE_TYPES_SQL}
+                           AND archive_mime IS NULL AND archive_retry_at IS NOT NULL""")
         self.db.execute(f"""CREATE INDEX IF NOT EXISTS incoming_file_queue
                             ON messages(bot_id, received_at DESC, id DESC)
                             WHERE direction='in' AND media_type IN {FILE_TYPES_SQL}
