@@ -244,3 +244,18 @@ BOT_TOKEN='...' API_ID=$TELEGRAM_API_ID API_HASH=$TELEGRAM_API_HASH SENT=40 .ven
 ```
 
 Faqat yangi test bot bilan ishlating.
+
+### Arxiv diski va parallel yuklashlar
+
+Telegram ogohlantirishlarini yoqish uchun botga /start yuboring, backend/.env faylida
+`RELAY_ALERT_BOT_TOKEN` va `RELAY_ALERT_CHAT_ID` (qabul qiluvchi chatning raqamli ID’si)
+qiymatlarini kiriting va backendni qayta ishga tushiring. Tokenni Git’ga qo‘shmang.
+Ikkala qiymat ham kerak. Backend panel yopiq bo‘lsa ham har daqiqada arxiv diskini tekshiradi.
+Disk kamida 90% band bo‘lsa, bir marta xabar yuboradi. Bandlik 85% dan pastga
+tushganda yoki backend qayta ishga tushganda ogohlantirish qayta faollashadi.
+Xabar yuborilmasa, keyingi tekshiruvda qayta urinadi.
+
+CPU 90% yoki RAM 92% dan oshsa, navbat parallel yuklash limitini yarmiga
+kamaytiradi (kamida 1). Boshlangan yuklashlar davom etadi. CPU 80% va RAM 85%
+dan past bo‘lib, navbat to‘liq band va tezlik barqaror bo‘lsa, har uchta
+o‘lchovdan so‘ng avvalgi limitgacha bittadan joy qaytariladi.

@@ -57,6 +57,8 @@ class Scheduler:
         self.deadlines = defaultdict(float)
         self.wake = asyncio.Event()
         self.pressure = False
+        self.recovery_target = self.capacity
+        self.stable_samples = 0
 
     @property
     def ceiling(self):
@@ -78,9 +80,25 @@ class Scheduler:
             return
         rate = (self.total - self.previous) / elapsed
         busy = sum(self.running.values()) >= self.capacity
-        stressed = self.pressure or psutil.cpu_percent() > 90 or psutil.virtual_memory().percent > 92
-        if stressed or (busy and self.speed and rate < self.speed * .78):
+        cpu = psutil.cpu_percent()
+        ram = psutil.virtual_memory().percent
+        overloaded = cpu > 90 or ram > 92
+        slowing = busy and self.speed and rate < self.speed * .78
+        self.recovery_target = min(self.recovery_target, self.ceiling)
+        if overloaded or self.pressure or slowing:
+            if overloaded:
+                self.recovery_target = max(self.capacity, self.recovery_target)
+            else:
+                self.recovery_target = 1
             self.capacity = max(1, self.capacity // 2)
+            self.stable_samples = 0
+        elif self.capacity < self.recovery_target:
+            # Require sustained headroom before restoring each lost slot.
+            healthy = busy and rate and cpu < 80 and ram < 85
+            self.stable_samples = self.stable_samples + 1 if healthy else 0
+            if self.stable_samples >= 3:
+                self.capacity += 1
+                self.stable_samples = 0
         elif busy and rate and (not self.speed or rate > self.speed * 1.03):
             self.capacity = min(self.ceiling, self.capacity + 1)
         self.speed, self.previous, self.sampled = rate, self.total, now

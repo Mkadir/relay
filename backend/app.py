@@ -28,6 +28,7 @@ import broadcasts
 import archive_stats
 import history_restore
 import server_metrics
+import disk_alerts
 from history_control import Deferred, FLOODS
 import outbox
 import views
@@ -76,7 +77,12 @@ async def lifespan(application):
         # A bot that was in error when the service stopped is retried too; only a stop by the admin sticks.
         for row in store.all("SELECT * FROM bots WHERE status IN ('running', 'starting', 'error')"):
             listeners.start(row)
-        yield
+        alerts = asyncio.create_task(disk_alerts.watch())
+        try:
+            yield
+        finally:
+            alerts.cancel()
+            await asyncio.gather(alerts, return_exceptions=True)
     finally:
         await listeners.close()
         store.db.close()
