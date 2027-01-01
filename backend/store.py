@@ -502,6 +502,7 @@ class Store:
                 self.db.execute(f"ALTER TABLE messages ADD COLUMN IF NOT EXISTS {name} {kind}")
             else:
                 self.add_column("messages", name, kind)
+        self.db.execute("CREATE INDEX IF NOT EXISTS archive_paused ON messages(id) WHERE archive_error='Paused'")
         self.db.execute("CREATE INDEX IF NOT EXISTS archive_waits ON messages(archive_retry_at) WHERE archive_error='FloodWait'")
         self.db.execute("CREATE INDEX IF NOT EXISTS archive_filtered ON messages(bot_id) WHERE archive_error='Filtered'")
         self.db.execute("CREATE INDEX IF NOT EXISTS archive_digest ON messages(archive_hash) WHERE archive_hash IS NOT NULL")

@@ -83,6 +83,8 @@ class FileArchive:
         self.scheduler = Scheduler(store)
         self.reserved = {}
         self.dedup_lock = asyncio.Lock()
+        self.control_lock = asyncio.Lock()
+        self.transfers = {}
         self.root = archive_root()
         self.reserve = int(float(os.getenv("RELAY_MEDIA_MIN_FREE_GIB", "3")) * GIB)
         if self.reserve < 0:
@@ -244,10 +246,11 @@ class FileArchive:
                 return conn.execute("""UPDATE messages SET archive_retry_at=?
                     WHERE id=? AND archive_mime IS NULL AND archive_retry_at<=? RETURNING id""",
                                     (now + 600, row["id"], now)).fetchone()
-        if not await asyncio.to_thread(claim):
-            return 0
-        self.scheduler.active[row["id"]] = dict(id=row["id"], bot=bot_id, message=row["message_id"],
-            recent=recent, size=None, bytes=0, started=time.time())
+        async with self.control_lock:
+            if row["id"] in self.scheduler.active or not await asyncio.to_thread(claim):
+                return 0
+            self.scheduler.active[row["id"]] = dict(id=row["id"], bot=bot_id, message=row["message_id"],
+                recent=recent, size=None, bytes=0, started=time.time())
         if claimed:
             claimed.set()
         try:
@@ -258,6 +261,48 @@ class FileArchive:
             raise
         finally:
             self.scheduler.active.pop(row["id"], None)
+
+    async def control_file(self, store, row_id, action):
+        """Serialize admin actions with claims. Never interrupt a committed rename."""
+        def change():
+            if action == "resume":
+                change_sql = "archive_error=NULL, archive_retry_at=0"
+                condition = "archive_error='Paused'"
+            elif action == "pause":
+                change_sql = "archive_error='Paused', archive_retry_at=NULL"
+                condition = "archive_retry_at IS NOT NULL"
+            elif action == "cancel":
+                change_sql = "archive_error='Cancelled', archive_retry_at=NULL"
+                condition = "(archive_retry_at IS NOT NULL OR archive_error='Paused')"
+            else:
+                return None
+            with store.session() as conn, conn:
+                return conn.execute(f"""UPDATE messages SET {change_sql}
+                    WHERE id=? AND direction='in' AND (chat_id=user_id OR chat_id IS NULL)
+                    AND media_type IN {FILE_TYPES_SQL} AND archive_mime IS NULL AND {condition}
+                    RETURNING id,bot_id,user_id,message_id""", (row_id,)).fetchone()
+
+        async with self.control_lock:
+            if row_id in self.scheduler.active:
+                task = self.transfers.get(row_id)
+                if action not in ("pause", "cancel") or task is None or task.done():
+                    return False
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                if not task.cancelled():
+                    return False
+            row = await asyncio.to_thread(change)
+            if not row:
+                return False
+            if action == "cancel":
+                path = archive_path(self.root, row)
+                for part in path.parent.glob(path.stem + ".*.part"):
+                    try:
+                        part.unlink(missing_ok=True)
+                    except OSError:
+                        log.warning("Could not remove partial download %s", row_id)
+            self.scheduler.wake.set()
+            return True
 
     def deduplicate(self, store, row):
         path = archive_path(self.root, row)
@@ -283,7 +328,12 @@ class FileArchive:
         bot_id = row["bot_id"]
         delay, error, failed = 0, None, 0
         try:
-            mime, metadata = await self.transfer(client, control, row, floor)
+            task = asyncio.create_task(self.transfer(client, control, row, floor))
+            self.transfers[row["id"]] = task
+            try:
+                mime, metadata = await task
+            finally:
+                self.transfers.pop(row["id"], None)
             async with self.dedup_lock:
                 digest = await asyncio.to_thread(self.deduplicate, store, row)
                 await asyncio.to_thread(store.write, """UPDATE messages SET archive_mime=?, archive_retry_at=NULL,

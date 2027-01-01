@@ -10,7 +10,7 @@ from downloads import Policy, snapshot
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from secrets import compare_digest
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from dotenv import load_dotenv
@@ -625,6 +625,14 @@ async def promote_download(row_id: int):
                 AND archive_retry_at IS NOT NULL RETURNING id""", (row_id,)).fetchone()
     if not await asyncio.to_thread(promote):
         raise HTTPException(409, "Fayl navbatda yo‘q")
+    return {"ok": True}
+
+
+@api.post("/downloads/{row_id}/{action}")
+async def control_file(row_id: int, action: Literal["pause", "resume", "cancel"]):
+    archive = app.state.listeners.file_archive
+    if not await archive.control_file(app.state.store, row_id, action):
+        raise HTTPException(409, "Yuklama holati o‘zgardi. Ro‘yxatni yangilang.")
     return {"ok": True}
 
 

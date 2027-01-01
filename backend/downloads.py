@@ -175,12 +175,14 @@ def snapshot(store, root, bot):
     done = store.all(f"""SELECT id,bot_id,message_id,media_json,archive_done FROM messages
         WHERE archive_done IS NOT NULL AND archive_mime IS NOT NULL {clause}
         ORDER BY archive_done DESC LIMIT 20""", *args)
-    for item in rows + done:
+    paused = store.all(f"""SELECT id,bot_id,message_id,media_json FROM messages
+        WHERE archive_error='Paused' AND archive_mime IS NULL {clause} ORDER BY id""", *args)
+    for item in rows + done + paused:
         raw = item.pop("media_json")
         try:
             item["name"] = json.loads(raw or "{}").get("file_name")
         except (AttributeError, ValueError):
             item["name"] = None
     disk = shutil.disk_usage(next(p for p in [root, *root.parents] if p.exists()))
-    return dict(counts={r["bot_id"]: r["n"] for r in counts}, queue=rows, done=done,
+    return dict(counts={r["bot_id"]: r["n"] for r in counts}, queue=rows, done=done, paused=paused,
                 free=disk.free, disk=disk.total, filtered=filtered)

@@ -9,7 +9,7 @@ type Item = { id: number; bot_id: string; message_id: string; name?: string; arc
   archive_attempts: number; archive_retry_at: number; archive_priority: number; archive_done: number };
 type Status = { filtered: number; policy: Policy; globalPaused: boolean; counts: Record<string, number>; waits: Record<string, number>;
   active: { id: number; bot: string; message: string; bytes: number; started: number; offset?: number; size?: number; recent: boolean }[];
-  queue: Item[]; done: Item[]; capacity: number; speed: number; disk: number; free: number };
+  paused: Item[]; queue: Item[]; done: Item[]; capacity: number; speed: number; disk: number; free: number };
 
 function eta(job: Status['active'][number]) {
   const elapsed = Date.now() / 1000 - job.started;
@@ -44,6 +44,16 @@ export function Downloads({ apiKey, bots }: { apiKey: string; bots: BotRow[] }) 
       reload();
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
+  }
+  function controls(id: number, label: string, paused = false) {
+    return <>
+      <button className="quiet small" disabled={busy} onClick={() => update(id + (paused ? '/resume' : '/pause'))}>
+        {paused ? 'Davom ettirish' : 'Pauza'}</button>
+      <button className="quiet small" disabled={busy} onClick={() => {
+        if (window.confirm(label + ' yuklamasi bekor qilinsinmi? Qisman yuklangan fayl o‘chadi. Telegram xabari saqlanadi.'))
+          void update(id + '/cancel');
+      }}>Bekor qilish</button>
+    </>;
   }
   return <section className="page transfers">
     <header className="page-head"><div><h1>Yuklamalar</h1>
@@ -89,8 +99,15 @@ export function Downloads({ apiKey, bots }: { apiKey: string; bots: BotRow[] }) 
         {active.map(job => <div className="transfer-row" key={job.id}>
           <b>{name(job.bot)} · #{job.message}</b><span>{job.recent ? 'Yangi' : 'Tarix'}</span>
           <progress max={job.size || 1} value={job.size ? job.bytes : undefined}/>
-          <span>{bytes(job.bytes)} / {job.size ? bytes(job.size) : '…'}{eta(job)}</span></div>)}
+          <span>{bytes(job.bytes)} / {job.size ? bytes(job.size) : '…'}{eta(job)}</span>
+          {controls(job.id, name(job.bot) + ' #' + job.message)}</div>)}
       </div>
+      {!!data.paused?.length && <div className="card"><h2>Pauzadagi fayllar ({data.paused.length})</h2>
+        {data.paused.map(r => <div className="transfer-row" key={r.id}>
+          <b>{name(r.bot_id)} · {r.name || '#' + r.message_id}</b>
+          {controls(r.id, r.name || '#' + r.message_id, true)}
+        </div>)}
+      </div>}
       {[false,true].map(done => <div className="card" key={String(done)}>
         <h2>{done ? 'Oxirgi 20 ta yuklangan fayl' : 'Navbat boshidagi fayllar'}</h2>
         {!(done ? data.done : data.queue).length && <p className="muted">Fayllar yo‘q.</p>}
@@ -100,7 +117,8 @@ export function Downloads({ apiKey, bots }: { apiKey: string; bots: BotRow[] }) 
             {r.archive_error && <span>{r.archive_error} · {Math.max(0,Math.ceil(r.archive_retry_at-Date.now()/1000))} s</span>}
             <button className="quiet small" disabled={busy || (!!r.archive_priority && !r.archive_error)}
               onClick={() => update(r.id + '/promote')}>{r.archive_error && r.archive_error !== 'FloodWait' ?
-                'Qayta urinish' : r.archive_priority ? 'Ustuvor' : 'Oldinga olish'}</button></>}
+                'Qayta urinish' : r.archive_priority ? 'Ustuvor' : 'Oldinga olish'}</button>
+            {controls(r.id, r.name || '#' + r.message_id)}</>}
         </div>)}
       </div>)}
     </>}

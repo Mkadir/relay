@@ -299,3 +299,68 @@ def test_relaxing_download_policy_requeues_only_filtered_items(client, db):
             archive_error,archive_retry_at) VALUES ('b','7','7',?,'in','MessageMediaDocument',?,NULL)""", (mid,error))
     assert client.post(url, headers=auth, json={"max_mib": 0}).is_success
     assert db.execute("SELECT archive_retry_at FROM messages ORDER BY id").fetchall() == [(0,), (None,)]
+
+
+@pytest.mark.parametrize("action", ["pause", "cancel"])
+async def test_control_active_document(store, archive, action):
+    from contextlib import asynccontextmanager
+    block = b"x" * (512 * 1024)
+    m = seed(store, size=len(block)+4)
+    c = available()
+    c.media.remember(m, live=True)
+    started = asyncio.Event()
+    offsets = []
+
+    class Stream(Telegram):
+        @asynccontextmanager
+        async def iter_download(self, document, *, offset, **kwargs):
+            offsets.append(offset)
+            async def chunks():
+                if not offset:
+                    yield block
+                    started.set()
+                    await asyncio.Event().wait()
+                yield b"last"
+            yield chunks()
+
+    row = archive.next_file(store, "b", True)
+    job = asyncio.create_task(archive.step(Stream(m), store, "b", c, True))
+    await asyncio.wait_for(started.wait(), 2)
+    assert await archive.control_file(store, row["id"], action)
+    await asyncio.gather(job, return_exceptions=True)
+    assert not archive.scheduler.active
+    assert not archive.reserved
+    restarted = FileArchive(store)
+    assert restarted.next_file(store, "b", True) is None
+    assert not archive_path(archive.root, row).exists()
+    if action == "cancel":
+        assert not list(archive.root.rglob("*.part"))
+        assert not await restarted.control_file(store, row["id"], "resume")
+    else:
+        assert await restarted.control_file(store, row["id"], "resume")
+        await restarted.step(Stream(m), store, "b", c, True)
+        assert offsets == [0, len(block)]
+        assert archive_path(archive.root, row).read_bytes() == block + b"last"
+        assert not await restarted.control_file(store, row["id"], "cancel")
+
+
+def test_control_queued_download(client, db):
+    auth = {"Authorization": "Bearer k"}
+    db.execute("""INSERT INTO messages(bot_id,user_id,chat_id,message_id,direction,media_type)
+                  VALUES ('b','7','7','13','in','MessageMediaDocument'),
+                         ('b','7','7','14','in','MessageMediaDocument'),
+                         ('b','7','7','15','out','MessageMediaDocument')""")
+    url = "/api/downloads"
+    assert client.post(url+"/1/pause").status_code == 401
+    assert client.post(url+"/3/cancel", headers=auth).status_code == 409
+    assert client.post(url+"/1/pause", headers=auth).is_success
+    data = client.get(url, headers=auth).json()
+    assert [item["id"] for item in data["paused"]] == [1]
+    assert [item["id"] for item in data["queue"]] == [2]
+    assert client.post(url+"/1/resume", headers=auth).is_success
+    assert client.post(url+"/1/pause", headers=auth).is_success
+    assert client.post(url+"/1/cancel", headers=auth).is_success
+    assert client.post(url+"/1/resume", headers=auth).status_code == 409
+    assert client.post(url+"/1/promote", headers=auth).status_code == 409
+    assert not client.get(url, headers=auth).json()["paused"]
+    assert db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 3
