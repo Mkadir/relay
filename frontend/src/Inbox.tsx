@@ -1,3 +1,4 @@
+import { BotFilter } from './BotFilter';
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowLeft, Check, MessageCircle, RotateCcw, Search, Send } from 'lucide-react';
 import { createRequestId, request, usePolling, type BotRow, type Conversation, type ConversationPage, type Message, type Profile } from './api';
@@ -57,11 +58,7 @@ export function Inbox({ apiKey, bots, thread, setThread, changed }: Props) {
     <section className="threads" aria-label="Suhbatlar ro‘yxati">
       <div className="threads-head">
         <h1>Suhbatlar</h1>
-        <label className="select-wrap"><span className="sr-only">Bot</span>
-          <select value={bot} onChange={e => setBot(e.target.value)}>
-            <option value="">Barcha botlar</option>
-            {bots.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select></label>
+        <BotFilter bots={bots} value={bot} onChange={setBot}/>
       </div>
       <label className="search"><Search size={15}/>
         <input ref={searchField} aria-label="Suhbatlarni qidirish" placeholder="Ism, @username yoki ID" value={search} onChange={e => setSearch(e.target.value)}/>

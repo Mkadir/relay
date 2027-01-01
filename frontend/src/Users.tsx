@@ -1,5 +1,7 @@
+import { Choice, TagChoice } from './Choice';
+import { BotFilter } from './BotFilter';
 import { useEffect, useRef, useState } from 'react';
-import { MessageCircle, Search, Send, X } from 'lucide-react';
+import { MessageCircle, Search, Send, X, UsersRound, UserRoundCheck, UserRoundX } from 'lucide-react';
 import { request, usePolling, type BotRow, type Profile, type TagCount, type UserRow } from './api';
 import { NoteEditor, TagEditor } from './ProfileTools';
 import { Avatar, dateOf, dayLabel, fullDate, n, Pager, personName, SkeletonRows, timeOf, useEscape } from './ui';
@@ -64,15 +66,13 @@ export function Users({ apiKey, bots, initialQuery, openThread, compose }: Props
       <div className="filters">
         <label className="search grow-search"><Search size={15}/>
           <input aria-label="Foydalanuvchilarni qidirish" placeholder="Ism, @username yoki ID" value={search} onChange={e => setSearch(e.target.value)}/></label>
-        <label className="select-wrap"><span className="sr-only">Bot</span>
-          <select value={bot} onChange={e => setBot(e.target.value)}>
-            <option value="">Bot: hammasi</option>{bots.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
-        <label className="select-wrap"><span className="sr-only">Teg</span>
-          <select value={tag} onChange={e => setTag(e.target.value)}>
-            <option value="">Teg: hammasi</option>{tags.data?.map(t => <option key={t.tag} value={t.tag}>{t.tag} · {t.users}</option>)}</select></label>
-        <label className="select-wrap"><span className="sr-only">Holat</span>
-          <select value={state} onChange={e => setState(e.target.value as typeof state)}>
-            <option value="">Holat: hammasi</option><option value="unblocked">Bot bloklamagan</option><option value="blocked">Botni bloklagan</option></select></label>
+        <BotFilter bots={bots} value={bot} onChange={setBot}/>
+        <TagChoice tags={tags.data} value={tag} onChange={setTag}/>
+        <Choice label="Holat" icon={UsersRound} value={state} onChange={id => setState(id as typeof state)}
+          reset="Holat filtrini tozalash" items={[
+            { id: '', name: 'Barcha holatlar' }, { id: 'unblocked', name: 'Botni bloklamagan', icon: UserRoundCheck },
+            { id: 'blocked', name: 'Botni bloklagan', icon: UserRoundX },
+          ]}/>
       </div>
       {page.error && <p role="alert" className="error">{page.error}</p>}
       {picked.size > 0 && <div className="selection-bar">

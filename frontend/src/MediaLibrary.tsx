@@ -1,5 +1,7 @@
+import { Choice } from './Choice';
+import { BotFilter } from './BotFilter';
 import { useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, ChevronLeft, ChevronRight, MessageCircle, RefreshCw } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, ChevronLeft, ChevronRight, MessageCircle, RefreshCw, Files, Image, Film, Headphones, FileText, Sticker, Clock } from 'lucide-react';
 import { request, usePolling, type BotRow, type Message } from './api';
 import { MessageAttachment } from './Media';
 import { pageHash } from './navigation';
@@ -9,8 +11,12 @@ type Attachment = Omit<Message, 'resolved' | 'sender'> & {
   bot_id: string; bot_name: string; first_name: string | null; last_name: string | null; username: string | null;
 };
 type MediaPage = { items: Attachment[]; next_before: number | null };
-const kinds = [['photo', 'Rasmlar'], ['video', 'Videolar va GIF'], ['audio', 'Audio va ovozli xabarlar'],
-  ['document', 'Hujjatlar'], ['sticker', 'Stikerlar'], ['pending', 'Tafsiloti kutilayotganlar']];
+const kinds = [
+  { id: '', name: 'Barcha fayl turlari' }, { id: 'photo', name: 'Rasmlar', icon: Image },
+  { id: 'video', name: 'Videolar va GIF', icon: Film }, { id: 'audio', name: 'Audio va ovozli xabarlar', icon: Headphones },
+  { id: 'document', name: 'Hujjatlar', icon: FileText }, { id: 'sticker', name: 'Stikerlar', icon: Sticker },
+  { id: 'pending', name: 'Tafsiloti kutilayotganlar', icon: Clock },
+];
 
 export function MediaLibrary({ apiKey, bots }: { apiKey: string; bots: BotRow[] }) {
   const [bot, setBot] = useState('');
@@ -28,12 +34,9 @@ export function MediaLibrary({ apiKey, bots }: { apiKey: string; bots: BotRow[] 
     <header className="page-head"><div><h1>Media fayllar</h1><p>Oxirgi arxivlangan fayllar birinchi ko‘rsatiladi.</p></div>
       <button className="quiet" onClick={refresh}><RefreshCw size={15}/> Yangilash</button></header>
     <div className="topbar">
-      <select aria-label="Media fayllar boti" value={bot} onChange={e => { setBot(e.target.value); setCursors([]); }}>
-        <option value="">Barcha botlar</option>{bots.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-      </select>
-      <select aria-label="Fayl turi" value={kind} onChange={e => { setKind(e.target.value); setCursors([]); }}>
-        <option value="">Barcha fayl turlari</option>{kinds.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-      </select>
+      <BotFilter bots={bots} label="Media fayllar boti" value={bot} onChange={id => { setBot(id); setCursors([]); }}/>
+      <Choice label="Fayl turi" icon={Files} value={kind} onChange={id => { setKind(id); setCursors([]); }}
+        reset="Fayl turini tozalash" items={kinds}/>
       <label className="library-loaded"><input type="checkbox" checked={loaded}
         onChange={e => { setLoaded(e.target.checked); setCursors([]); }}/> Faqat Relay yuklaganlar</label>
     </div>

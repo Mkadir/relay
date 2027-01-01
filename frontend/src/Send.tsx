@@ -1,3 +1,5 @@
+import { BotFilter } from './BotFilter';
+import { TagChoice } from './Choice';
 import { useEffect, useState, type FormEvent } from 'react';
 import { AlertTriangle, Check, Search, Send as SendIcon, X } from 'lucide-react';
 import { createRequestId, request, usePolling, type Audience, type BotRow, type Campaign, type TagCount, type UserRow } from './api';
@@ -28,19 +30,28 @@ function UserPicker({ apiKey, bot, picked, setPicked }: { apiKey: string; bot: s
   }
   return <div className="picker">
     {picked.length > 0 && <div className="picked">
-      {picked.map(p => <span key={p.user_id} className="chip tag">{p.name}
+      {picked.map(p => <span key={p.user_id} className="chip tag"><span title={p.name}>{p.name}</span>
         <button type="button" aria-label={p.name + 'ni olib tashlash'} onClick={() => setPicked(picked.filter(x => x.user_id !== p.user_id))}><X size={11}/></button></span>)}
       <button type="button" className="link-btn" onClick={() => setPicked([])}>tozalash</button>
     </div>}
     <div className="picker-bar">
       <label className="search grow-search"><Search size={15}/>
-        <input aria-label="Foydalanuvchi qidirish" placeholder="Ism, @username yoki ID" value={search} onChange={e => setSearch(e.target.value)}/></label>
+        <input aria-label="Foydalanuvchi qidirish" placeholder="Ism, @username yoki ID" value={search} onChange={e => setSearch(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }}/></label>
       {rows.length > 0 && <button type="button" className="quiet small" onClick={pickShown}>{allShown ? 'Belgini olish' : 'Ko‘rinayotganlarni tanlash'}</button>}
     </div>
     <ul className="picker-list" role="listbox" aria-multiselectable="true" aria-label="Foydalanuvchilar">
       {rows.map(u => {
         const on = ids.has(u.user_id);
-        return <li key={u.user_id} role="option" aria-selected={on} className={on ? 'on' : ''} onClick={() => toggle(u)}>
+        return <li key={u.user_id} role="option" aria-selected={on} className={on ? 'on' : ''} onClick={() => toggle(u)}
+          tabIndex={0} onKeyDown={e => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(u); }
+            else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              const row = e.key === 'ArrowDown' ? e.currentTarget.nextElementSibling : e.currentTarget.previousElementSibling;
+              if (row instanceof HTMLElement) row.focus();
+            }
+          }}>
           <span className="tick">{on && <Check size={12}/>}</span>
           <Avatar id={u.user_id} name={personName(u)}/>
           <span className="picker-who"><strong>{personName(u)}</strong><small>{u.username ? '@' + u.username : 'ID ' + u.user_id}</small></span>
@@ -188,15 +199,13 @@ export function SendPage({ apiKey, bots, draft, clearDraft }: { apiKey: string; 
       <form className="card pad-card composer side-wide" onSubmit={ask}>
         <h2>Yangi xabar</h2>
         <label className="field-label" htmlFor="send-bot">Qaysi bot nomidan</label>
-        <select id="send-bot" value={bot} disabled={busy} onChange={e => setBot(e.target.value)}>
-          {bots.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+        <BotFilter sender label="Qaysi bot nomidan" bots={bots} value={bot} disabled={busy} onChange={setBot}/>
         {botRow && botRow.status !== 'running' && <p className="hint warn-text"><AlertTriangle size={14}/> Bot ishlamayapti ({<StatusBadge status={botRow.status}/>}). Xabarlar u ulanguncha navbatda turadi.</p>}
 
         <fieldset className="audience" disabled={busy} inert={busy}><legend className="field-label">Kimga</legend>
           <label><input type="radio" name="aud" checked={kind === 'all'} onChange={() => setKind('all')}/> Barcha foydalanuvchilar</label>
-          <label><input type="radio" name="aud" checked={kind === 'tag'} disabled={!tags.data?.length} onChange={() => setKind('tag')}/> Teg bo‘yicha
-            <select aria-label="Teg" value={tag} disabled={kind !== 'tag'} onChange={e => setTag(e.target.value)}>
-              {tags.data?.map(t => <option key={t.tag} value={t.tag}>{t.tag}</option>)}</select></label>
+          <label><input type="radio" name="aud" checked={kind === 'tag'} disabled={!tags.data?.length} onChange={() => setKind('tag')}/> Teg bo‘yicha</label>
+          {kind === 'tag' && <TagChoice required tags={tags.data} value={tag} onChange={setTag}/>}
           <label><input type="radio" name="aud" checked={kind === 'active'} onChange={() => setKind('active')}/> Oxirgi
             <input type="number" aria-label="Kunlar" min={1} max={365} value={days} disabled={kind !== 'active'}
               onChange={e => setDays(Math.max(1, Math.min(365, Number(e.target.value) || 1)))}/> kunda yozganlar</label>

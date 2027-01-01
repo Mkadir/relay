@@ -15,3 +15,6 @@ __pycache__/
 _to_delete/
 .superpowers/
 Claude outputs/
+
+frontend/test-results/
+frontend/playwright-report/

@@ -1,3 +1,4 @@
+import { BotFilter } from './BotFilter';
 import { useState } from 'react';
 import { request, usePolling, type BotRow } from './api';
 
@@ -47,10 +48,7 @@ export function Downloads({ apiKey, bots }: { apiKey: string; bots: BotRow[] }) 
   return <section className="page transfers">
     <header className="page-head"><div><h1>Yuklamalar</h1>
       <p>Shaxsiy suhbatlardan kelgan fayllar · {data?.globalPaused ? 'Umumiy pauza' : 'Avtomatik rejim'}</p></div>
-      <select aria-label="Bot" disabled={busy} value={bot} onChange={e => { select(e.target.value); edit(undefined); setError(''); }}>
-        <option value="">Barcha botlar</option>
-        {bots.map(b => <option key={b.id} value={b.id}>{b.name} ({data?.counts[b.id] ?? 0})</option>)}
-      </select></header>
+      <BotFilter bots={bots} value={bot} disabled={busy} counts={data?.counts} onChange={id => { select(id); edit(undefined); setError(''); }}/></header>
     {(error || fetchError) && <p role="alert" className="error">{error || fetchError}</p>}
     {data && <>
       <div className="transfer-stats">

@@ -3,8 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#111215" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#14213d" />
+    <script>
+      let palette = 'paper';
+      try { palette = localStorage.getItem('relay.palette.v2') || palette; } catch {}
+      if (!['graphite','paper','blue'].includes(palette)) palette = 'paper';
+      document.documentElement.dataset.palette = palette;
+      let mode = palette === 'graphite' ? 'dark' : 'light';
+      try { mode = localStorage.getItem('relay.mode') || mode; } catch {}
+      document.documentElement.dataset.theme = mode === 'dark' ? 'dark' : 'light';
+    </script>
     <title>Relay · Telegram botlar</title>
   </head>
   <body>

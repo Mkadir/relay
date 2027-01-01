@@ -365,8 +365,10 @@ class Panel(unittest.TestCase):
     def test_library_file_and_permalink_reach_the_exact_old_message(self):
         p = self.page
         self.nav("Media fayllar")
-        p.get_by_label("Media fayllar boti").select_option("b")
-        p.get_by_label("Fayl turi").select_option("document")
+        p.get_by_role("button", name="Media fayllar boti").click()
+        p.get_by_role("option", name="Test bot").click()
+        p.get_by_role("button", name="Fayl turi:").click()
+        p.get_by_role("option", name="Hujjatlar").click()
         p.get_by_label("Faqat Relay yuklaganlar").check()
         expect(p.get_by_text("Bu tanlovda fayl topilmadi.")).to_be_visible()
         self.assertEqual(self.library_queries[-1], {"bot": ["b"], "kind": ["document"], "loaded": ["true"]})

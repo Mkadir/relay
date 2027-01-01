@@ -1,16 +1,18 @@
+import { Choice } from './Choice';
+import { BotFilter } from './BotFilter';
 import { useEffect, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { Search, X, ArrowLeftRight, ArrowDownLeft, ArrowUpRight, ListFilter, MessageCircle, Bot, UserRound, AlertTriangle, type LucideIcon } from 'lucide-react';
 import type { BotRow, RelayEvent } from './api';
 import { useHistoryFeed } from './useHistoryFeed';
 import { dateOf, timeOf, dayLabel, SkeletonRows, toast, useEscape } from './ui';
 import { previewOf, type Thread } from './Inbox';
 import { seconds } from './Overview';
 
-const kinds: Record<string, { label: string; tone: string }> = {
-  message: { label: 'Xabar', tone: 'blue' },
-  bot_reply: { label: 'Bot javobi', tone: 'plain' },
-  admin_reply: { label: 'Admin javobi', tone: 'violet' },
-  gap: { label: 'Bo‘shliq', tone: 'red' },
+const kinds: Record<string, { label: string; tone: string; icon: LucideIcon }> = {
+  message: { label: 'Xabar', tone: 'blue', icon: MessageCircle },
+  bot_reply: { label: 'Bot javobi', tone: 'plain', icon: Bot },
+  admin_reply: { label: 'Admin javobi', tone: 'violet', icon: UserRound },
+  gap: { label: 'Bo‘shliq', tone: 'red', icon: AlertTriangle },
 };
 
 function kindOf(event: RelayEvent) {
@@ -59,20 +61,11 @@ export function Events({ apiKey, bots, openThread }: Props) {
     <div className="page">
       <div className="page-head"><div><h1>Hodisalar</h1><p>Barcha botlardan yig‘ilgan xabarlar, update’lar va bo‘shliqlar</p></div></div>
       <div className="filters">
-        <label className="select-wrap"><span className="sr-only">Bot</span>
-          <select value={bot} onChange={e => setBot(e.target.value)}>
-            <option value="">Bot: hammasi</option>
-            {bots.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select></label>
-        <label className="select-wrap"><span className="sr-only">Tur</span>
-          <select value={kind} onChange={e => setKind(e.target.value)}>
-            <option value="">Tur: hammasi</option>
-            {Object.entries(kinds).map(([value, item]) => <option key={value} value={value}>{item.label}</option>)}
-          </select></label>
-        <label className="select-wrap"><span className="sr-only">Yo‘nalish</span>
-          <select value={dir} onChange={e => setDir(e.target.value)}>
-            <option value="">Yo‘nalish: hammasi</option><option value="in">Kiruvchi</option><option value="out">Chiquvchi</option>
-          </select></label>
+        <BotFilter bots={bots} value={bot} onChange={setBot}/>
+        <Choice label="Tur" icon={ListFilter} value={kind} onChange={setKind} reset="Tur filtrini tozalash"
+          items={[{ id: '', name: 'Barcha turlar' }, ...Object.entries(kinds).map(([id, item]) => ({ id, name: item.label, icon: item.icon }))]}/>
+        <Choice label="Yo‘nalish" icon={ArrowLeftRight} value={dir} onChange={setDir} reset="Yo‘nalish filtrini tozalash"
+          items={[{ id: '', name: 'Har ikki yo‘nalish' }, { id: 'in', name: 'Kiruvchi', icon: ArrowDownLeft }, { id: 'out', name: 'Chiquvchi', icon: ArrowUpRight }]}/>
         <label className="search grow-search"><Search size={15}/>
           <input aria-label="Hodisalarni qidirish" placeholder="Matn, foydalanuvchi yoki ID" value={search} onChange={e => setSearch(e.target.value)}/></label>
         <button className={'live' + (live ? '' : ' paused')} aria-pressed={live}

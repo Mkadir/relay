@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Download, Activity, ArrowRight, Eye, EyeOff, Images, LayoutGrid, LogOut, MessagesSquare, Plus, Send, Settings as SettingsIcon, Users as UsersIcon, X } from 'lucide-react';
+import { Moon, Sun, Search, Ellipsis, Download, Activity, ArrowRight, Eye, EyeOff, Images, LayoutGrid, LogOut, MessagesSquare, Plus, Send, Settings as SettingsIcon, Users as UsersIcon, X } from 'lucide-react';
 import { request, usePolling, type BotRow, type Settings } from './api';
 import { Overview } from './Overview';
 import { Inbox, type Thread } from './Inbox';
@@ -21,7 +21,10 @@ import '@fontsource/ibm-plex-mono/500.css';
 import './style.css';
 
 function Brand() {
-  return <div className="brand"><i aria-hidden="true"><b/><b/><b/></i>Relay</div>;
+  return <div className="brand"><svg aria-hidden="true" width="29" height="29" viewBox="0 0 32 32" fill="none">
+    <path d="M3 24L12 8h9l-9 16H3Z" fill="currentColor"/>
+    <path d="M17 24l5-9 7 9H17Z" fill="currentColor"/>
+  </svg>Relay</div>;
 }
 
 function Login({ onKey }: { onKey(key: string): void }) {
@@ -49,7 +52,6 @@ function Login({ onKey }: { onKey(key: string): void }) {
     <header className="authbar"><Brand/></header>
     <section className="entry">
       <form onSubmit={submit} className="login">
-        <div className="chat-art" aria-hidden="true"><i/><b><span/><span/><span/></b></div>
         <h1>Panelga kirish</h1>
         <p>Barcha Telegram botlaringiz bitta joyda. Davom etish uchun admin kalitini kiriting.</p>
         <label htmlFor="admin-key">Admin kaliti</label>
@@ -68,15 +70,51 @@ function Login({ onKey }: { onKey(key: string): void }) {
 function App() {
   const [apiKey, setApiKey] = useState(() => sessionStorage.getItem('adminKey') ?? '');
   const [page, showPage] = useState<Page>(() => pageFromHash(window.location.hash));
+  const [dark, setDark] = useState(document.documentElement.dataset.theme === 'dark');
+  const [palette, setPalette] = useState(document.documentElement.dataset.palette ?? 'paper');
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const wide = matchMedia('(min-width: 821px)');
+    const close = () => setMore(false);
+    wide.addEventListener('change', close);
+    return () => wide.removeEventListener('change', close);
+  }, []);
+  const [botQuery, setBotQuery] = useState('');
+  const quickFind = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    document.documentElement.dataset.palette = palette;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content',
+      palette === 'blue' ? (dark ? '#081d2d' : '#e9f1f6') : palette === 'paper' ? '#14213d' : '#131619');
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    try {
+      localStorage.setItem('relay.palette.v2', palette);
+      localStorage.setItem('relay.mode', dark ? 'dark' : 'light');
+    } catch { /* Session only */ }
+  }, [palette, dark]);
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (document.querySelector('dialog[open]')) return;
+      if (event.key === 'Escape') setMore(false);
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && quickFind.current?.offsetWidth) {
+        event.preventDefault();
+        quickFind.current.focus();
+        quickFind.current.select();
+      }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, []);
+  const work = useRef<HTMLElement>(null);
+  useEffect(() => { work.current?.scrollTo(0, 0); }, [page.name]);
   const lastThread = useRef<Thread | null>(null);
   const thread = page.name === 'inbox' ? page.thread ?? null : null;
   useEffect(() => {
-    function onNavigate() { showPage(pageFromHash(window.location.hash)); }
+    function onNavigate() { setMore(false); showPage(pageFromHash(window.location.hash)); }
     window.addEventListener('hashchange', onNavigate);
     return () => window.removeEventListener('hashchange', onNavigate);
   }, []);
   useEffect(() => { if (page.name === 'inbox') lastThread.current = page.thread ?? null; }, [page]);
-  function setPage(next: Page) { window.location.hash = pageHash(next); }
+  function setPage(next: Page) { setMore(false); window.location.hash = pageHash(next); }
   function setThread(next: Thread | null) { setPage({ name: 'inbox', thread: next }); }
   function openInbox() { setThread(lastThread.current); }
   const [draft, setDraft] = useState<SendDraft | null>(null);
@@ -142,30 +180,67 @@ function App() {
   ] as const;
   const unanswered = counts.data?.unanswered ?? 0;
 
+  const term = botQuery.trim().toLowerCase();
+  const filtered = list.filter(bot => !term || [bot.name, bot.id, bot.telegram_id].some(v => v?.toLowerCase().includes(term)));
+  const modeLabel = dark ? 'Och rejim' : 'Qorong‘i rejim';
+  const modeButton = (mobile: boolean) => <button className={mobile ? 'mode-toggle' : 'icon mode-toggle'}
+    title={modeLabel} aria-label={modeLabel} onClick={() => { setDark(!dark); setMore(false); }}>
+    {dark ? <Sun size={18}/> : <Moon size={18}/>}{mobile && modeLabel}
+  </button>;
+  const themes = (mobile: boolean) => <div className="palette-switch" role="group" aria-label="Ranglar">
+    {[['graphite', 'Grafit', 'Light Steel'], ['paper', 'Oltin', 'Black & Gold Elegance'], ['blue', 'Ko‘k', 'Coastal Blues']].map(([id, label, title]) =>
+      <button key={id} className={id} title={title} aria-label={label} aria-pressed={palette === id}
+        onClick={() => { setPalette(id); setMore(false); }}><i/>{mobile && label}</button>)}
+  </div>;
+
   return <main className="shell">
     <aside className="sidebar">
-      <div className="side-brand"><Brand/></div>
+      <div className="side-brand"><Brand/>{modeButton(false)}</div>
       <nav className="side-nav" aria-label="Asosiy">
         {nav.map(({ key, label, short, Icon }) => <button key={key} aria-current={page.name === key ? 'page' : undefined}
-          aria-label={label} onClick={() => key === 'inbox' ? openInbox() : setPage({ name: key })}><Icon size={18}/>
+          aria-label={label} className={['users','events','send'].includes(key) ? 'extra-nav' : undefined}
+          onClick={() => key === 'inbox' ? openInbox() : setPage({ name: key })}><Icon size={18}/>
           <span className="nav-full" aria-hidden="true">{label}</span><span className="nav-short" aria-hidden="true">{short}</span>
           {key === 'inbox' && unanswered > 0 && <span className="badge" aria-label={unanswered + ' ta javobsiz'}>{unanswered > 99 ? '99+' : unanswered}</span>}</button>)}
+        <button className="mobile-more" aria-label="Yana" aria-expanded={more} aria-controls="more-menu" onClick={() => setMore(!more)}
+          aria-current={['users','events','send','settings'].includes(page.name) ? 'page' : undefined}><Ellipsis size={19}/>Yana</button>
       </nav>
-      <div className="side-head"><h2>Botlar</h2><button className="icon" aria-label="Bot qo‘shish" onClick={openAdd}><Plus size={16}/></button></div>
+      {more && <div className="mobile-popover">
+        <button className="menu-shade" aria-label="Yopish" onClick={() => setMore(false)}/>
+        <div id="more-menu">
+          {nav.slice(4).map(({key,label,Icon}) => <button key={key} onClick={() => setPage({name:key})}><Icon size={18}/>{label}</button>)}
+          <button onClick={() => setPage({name:'settings'})}><SettingsIcon size={18}/>Sozlamalar</button>
+          {modeButton(true)}
+          {themes(true)}
+          <button onClick={logout}><LogOut size={18}/>Chiqish</button>
+        </div>
+      </div>}
+      <div className="side-head"><h2>Botlar <span>{list.length}</span></h2><button className="icon" aria-label="Bot qo‘shish" onClick={openAdd}><Plus size={16}/></button></div>
+      <div className="side-search"><Search size={14}/>
+        <input ref={quickFind} aria-label="Botlar orasidan qidirish" placeholder="Bot nomi yoki ID" value={botQuery}
+          onChange={e => setBotQuery(e.target.value)} onKeyDown={e => {
+            if (e.key === 'Escape') { setBotQuery(''); e.currentTarget.blur(); }
+            if (e.key === 'Enter' && filtered.length) setPage({name:'bot', id:filtered[0].id});
+          }}/>
+        {botQuery ? <button className="icon" aria-label="Qidiruvni tozalash" onClick={() => setBotQuery('')}><X size={14}/></button>
+          : <kbd>{navigator.platform.includes('Mac') ? '⌘K' : 'Ctrl K'}</kbd>}
+      </div>
       <div className="side-bots">
-        {list.map(bot => <button key={bot.id} aria-current={page.name === 'bot' && page.id === bot.id ? 'page' : undefined}
+        {term && list.length > 0 && !filtered.length && <p className="side-empty">Bot topilmadi</p>}
+        {filtered.map(bot => <button key={bot.id} aria-current={page.name === 'bot' && page.id === bot.id ? 'page' : undefined}
           title={bot.name + ' — ' + statusLabel[bot.status]} aria-label={bot.name + ', ' + statusLabel[bot.status]}
           onClick={() => setPage({ name: 'bot', id: bot.id })}><i className={'dot ' + bot.status}/><span>{bot.name}</span></button>)}
         {bots.data && !list.length && <p className="side-empty">Hali bot qo‘shilmagan. Yuqoridagi + tugmasi orqali ulang.</p>}
       </div>
-      <div className="admin-block"><span className="avatar a2" aria-hidden="true">AT</span>
+      <div className="desktop-palette"><span>Ranglar</span>{themes(false)}</div>
+      <div className="admin-block"><span className="avatar a2" aria-hidden="true">A</span>
         <span><strong>Admin</strong><small>Egasi</small></span>
         <button className="icon" aria-label="Sozlamalar" title="Sozlamalar" aria-current={page.name === 'settings' ? 'page' : undefined}
           onClick={() => setPage({ name: 'settings' })}><SettingsIcon size={16}/></button>
         <button className="icon" aria-label="Chiqish" title="Chiqish" onClick={logout}><LogOut size={16}/></button></div>
     </aside>
 
-    <section className={'work' + (page.name === 'inbox' ? ' flush' : '')}>
+    <section ref={work} inert={more} className={'work' + (page.name === 'inbox' ? ' flush' : '')}>
       {bots.error && !bots.error.includes('kaliti') && <p role="alert" className="error banner">{bots.error}</p>}
       {settings.data && !settings.data.telegram.source && page.name !== 'settings' && <p role="status" className="error banner">
         <span>Telegram API_ID va API_HASH kiritilmagan — botlar ulana olmaydi.</span>
